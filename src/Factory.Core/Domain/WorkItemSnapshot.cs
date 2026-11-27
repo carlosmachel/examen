@@ -1,0 +1,14 @@
+namespace Factory.Core.Domain;
+
+public sealed record WorkItemSnapshot(
+    string Id,
+    string Title,
+    WorkItemState State,
+    int AttemptCount,
+    int MaxAttempts,
+    string? SpecPath,
+    string? AdrPath,
+    bool IsSpecApproved,
+    string? LastFailureReason,
+    AcceptanceEvidence? Evidence,
+    IReadOnlyList<StateTransition> TransitionHistory);

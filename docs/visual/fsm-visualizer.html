@@ -1,0 +1,1453 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoftwareFactory — Passo a Passo da FSM (ADR-001)</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #111114;
+      --surface-2: #18181c;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --dim: #71717a;
+
+      --hitl: #f59e0b;
+      --hitl-bg: rgba(245, 158, 11, 0.14);
+      --auto: #38bdf8;
+      --auto-bg: rgba(56, 189, 248, 0.14);
+      --danger: #f43f5e;
+      --danger-bg: rgba(244, 63, 94, 0.16);
+      --ok: #10b981;
+      --ok-bg: rgba(16, 185, 129, 0.14);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #141422 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+
+    code, pre, .mono {
+      font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(9, 9, 11, 0.9);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    h1 { font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { font-size: 12px; color: var(--muted); }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, .file-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 7px 13px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    button:hover:not(:disabled), .file-btn:hover {
+      background: #23232a;
+      border-color: #63636e;
+    }
+
+    button:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .tab-active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--auto);
+      color: #e0f2fe;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.2);
+    }
+
+    .tab-active.tab-danger {
+      background: rgba(244, 63, 94, 0.18);
+      border-color: var(--danger);
+      color: #ffe4e6;
+      box-shadow: 0 0 12px rgba(244, 63, 94, 0.2);
+    }
+
+    .btn-next {
+      background: linear-gradient(180deg, #0ea5e9, #0284c7);
+      border-color: #38bdf8;
+      color: #fff;
+      padding: 9px 18px;
+      font-size: 13.5px;
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+    }
+
+    .btn-next:hover:not(:disabled) {
+      background: linear-gradient(180deg, #38bdf8, #0ea5e9);
+      transform: translateY(-1px);
+    }
+
+    .btn-hitl { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+    .btn-ok { background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.55); color: #a7f3d0; }
+    .btn-danger { background: rgba(244, 63, 94, 0.15); border-color: rgba(244, 63, 94, 0.55); color: #fecdd3; }
+    .btn-primary { background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.55); color: #bae6fd; }
+
+    /* Stepper Bar */
+    .stepper-bar {
+      max-width: 1440px;
+      margin: 16px auto 0;
+      padding: 0 24px;
+    }
+
+    .stepper-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .stepper-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .stepper-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-badge {
+      font-size: 14px;
+      font-weight: 800;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      min-width: 124px;
+      text-align: center;
+    }
+
+    .kbd-hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    kbd {
+      background: #27272a;
+      border: 1px solid #52525b;
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 11px;
+      color: #fafafa;
+      font-family: ui-monospace, Menlo, monospace;
+    }
+
+    /* Clickable Step Dots */
+    .timeline-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+
+    .step-chip {
+      flex: 1;
+      min-width: 58px;
+      height: 30px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--dim);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+
+    .step-chip:hover { border-color: #71717a; color: var(--text); }
+    .step-chip.done { background: rgba(255,255,255,0.05); color: #d4d4d8; border-color: #3f3f46; }
+    .step-chip.current {
+      background: var(--auto-bg);
+      border-color: var(--auto);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+      transform: translateY(-1px);
+    }
+    .step-chip.current.cat-hitl { background: var(--hitl-bg); border-color: var(--hitl); box-shadow: 0 0 12px rgba(245,158,11,0.3); }
+    .step-chip.current.cat-danger { background: var(--danger-bg); border-color: var(--danger); box-shadow: 0 0 12px rgba(244,63,94,0.35); }
+    .step-chip.current.cat-ok { background: var(--ok-bg); border-color: var(--ok); box-shadow: 0 0 12px rgba(16,185,129,0.3); }
+
+    /* Main Layout */
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 16px 24px 36px;
+      display: grid;
+      grid-template-columns: 1.15fr 440px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 1140px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .card-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+    }
+
+    /* Who is in control Banner */
+    .owner-banner {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 700;
+      transition: all 0.25s ease;
+    }
+
+    .owner-banner.cat-neutral { background: #18181c; color: #e4e4e7; }
+    .owner-banner.cat-hitl { background: rgba(245, 158, 11, 0.14); color: #fde68a; border-bottom-color: rgba(245, 158, 11, 0.35); }
+    .owner-banner.cat-auto { background: rgba(56, 189, 248, 0.14); color: #bae6fd; border-bottom-color: rgba(56, 189, 248, 0.35); }
+    .owner-banner.cat-danger { background: rgba(244, 63, 94, 0.18); color: #fecdd3; border-bottom-color: rgba(244, 63, 94, 0.45); }
+    .owner-banner.cat-ok { background: rgba(16, 185, 129, 0.16); color: #a7f3d0; border-bottom-color: rgba(16, 185, 129, 0.4); }
+
+    .atomic-pill {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px dashed var(--border-strong);
+      color: var(--muted);
+      transition: all 0.25s ease;
+    }
+
+    .atomic-pill.flash {
+      color: #6ee7b7;
+      border-color: var(--ok);
+      background: rgba(16, 185, 129, 0.15);
+    }
+
+    /* SVG Diagram */
+    .canvas-wrap {
+      padding: 14px;
+      background:
+        linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    svg#fsm-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+
+    .zone-box { fill: rgba(255,255,255,0.015); stroke-dasharray: 5 5; rx: 14; }
+    .zone-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+
+    .edge-path {
+      fill: none;
+      stroke: #3f3f46;
+      stroke-width: 1.8;
+      opacity: 0.25;
+      transition: all 0.3s ease;
+    }
+
+    .edge-path.active-edge {
+      opacity: 1;
+      stroke-width: 3.6;
+      filter: drop-shadow(0 0 8px currentColor);
+    }
+
+    .edge-label {
+      font-size: 10px;
+      fill: #71717a;
+      opacity: 0.35;
+      font-family: ui-monospace, Menlo, monospace;
+      transition: all 0.3s ease;
+    }
+
+    .edge-label.active-label {
+      opacity: 1;
+      fill: #ffffff;
+      font-weight: 700;
+    }
+
+    .node-rect {
+      fill: #131317;
+      stroke: #3f3f46;
+      stroke-width: 1.6;
+      rx: 12;
+      opacity: 0.55;
+      transition: all 0.3s ease;
+    }
+
+    .node-title { font-size: 12.5px; font-weight: 700; fill: #a1a1aa; transition: fill 0.3s ease; }
+    .node-sub { font-size: 10px; fill: #71717a; }
+
+    .node-group.is-prev .node-rect {
+      opacity: 0.85;
+      stroke-dasharray: 5 4;
+      stroke: #a1a1aa;
+    }
+
+    .node-group.is-active .node-rect {
+      opacity: 1;
+      stroke-width: 3;
+      stroke-dasharray: none;
+    }
+
+    .node-group.is-active .node-title { fill: #ffffff; }
+
+    .node-group.is-active.cat-hitl .node-rect { fill: #291d08; stroke: var(--hitl); filter: drop-shadow(0 0 16px rgba(245,158,11,0.6)); }
+    .node-group.is-active.cat-auto .node-rect { fill: #0a2230; stroke: var(--auto); filter: drop-shadow(0 0 16px rgba(56,189,248,0.6)); }
+    .node-group.is-active.cat-danger .node-rect { fill: #300a15; stroke: var(--danger); filter: drop-shadow(0 0 18px rgba(244,63,94,0.75)); }
+    .node-group.is-active.cat-ok .node-rect { fill: #09291e; stroke: var(--ok); filter: drop-shadow(0 0 16px rgba(16,185,129,0.6)); }
+    .node-group.is-active.cat-neutral .node-rect { fill: #222228; stroke: #e4e4e7; filter: drop-shadow(0 0 12px rgba(228,228,231,0.35)); }
+
+    .tag-badge { opacity: 0; transition: opacity 0.25s ease; }
+    .node-group.is-active .tag-now { opacity: 1; }
+    .node-group.is-prev .tag-from { opacity: 1; }
+
+    /* Step Inspector (Right Column) */
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+    .panel-body { padding: 14px 16px; }
+
+    .step-headline {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      letter-spacing: -0.01em;
+    }
+
+    .step-desc {
+      font-size: 13.5px;
+      color: #d4d4d8;
+      margin-bottom: 12px;
+    }
+
+    .transition-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    /* Code Box */
+    .code-box {
+      background: #0b0b0e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .code-file {
+      padding: 6px 10px;
+      background: #141419;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    pre.code-snippet {
+      padding: 10px 12px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      overflow-x: auto;
+    }
+
+    .hl-line {
+      display: block;
+      background: rgba(56, 189, 248, 0.14);
+      border-left: 3px solid var(--auto);
+      margin: 0 -12px;
+      padding: 1px 9px;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .hl-line.danger { background: rgba(244, 63, 94, 0.18); border-left-color: var(--danger); }
+    .hl-line.hitl { background: rgba(245, 158, 11, 0.16); border-left-color: var(--hitl); }
+    .hl-line.ok { background: rgba(16, 185, 129, 0.16); border-left-color: var(--ok); }
+
+    /* MaxAttempts Gauge */
+    .attempts-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .attempts-num { font-size: 24px; font-weight: 800; }
+
+    .attempt-slots {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .slot {
+      height: 14px;
+      border-radius: 999px;
+      background: #202026;
+      border: 1px solid var(--border-strong);
+      transition: all 0.3s ease;
+    }
+
+    .slot.u1 { background: #38bdf8; border-color: #7dd3fc; box-shadow: 0 0 10px rgba(56,189,248,0.45); }
+    .slot.u2 { background: #f59e0b; border-color: #fcd34d; box-shadow: 0 0 10px rgba(245,158,11,0.45); }
+    .slot.u3 { background: #f43f5e; border-color: #fda4af; box-shadow: 0 0 14px rgba(244,63,94,0.75); animation: pulse-d 1s infinite; }
+
+    @keyframes pulse-d { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .kv-item {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+    }
+
+    .kv-label { color: var(--dim); font-size: 10.5px; display: block; }
+    .kv-val { font-weight: 700; color: #fafafa; }
+
+    /* Sandbox panel */
+    .sandbox-box {
+      padding: 14px 16px;
+      border-top: 1px solid var(--border);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sandbox-box.visible { display: flex; }
+
+    .action-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .ev-checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .ev-checks label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+    /* Collapsible JSON */
+    details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    summary {
+      padding: 11px 16px;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    pre.json-view {
+      max-height: 220px;
+      overflow: auto;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #cbd5e1;
+      background: #0c0c0f;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      background: #270e15;
+      border: 1px solid var(--danger);
+      color: #fecdd3;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      z-index: 50;
+      transition: all 0.25s ease;
+    }
+
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SoftwareFactory.slnx — Guia Passo a Passo da FSM (ADR-001)</h1>
+      <div class="subtitle">Avance 1 transição por vez para entender HITL 1, <code class="mono">MaxAttempts = 3</code>, Circuit Breaker e HITL 2</div>
+    </div>
+
+    <div class="tabs">
+      <button id="tab-sc2" class="tab-active tab-danger">🔥 Roteiro: Estouro MaxAttempts (12 passos)</button>
+      <button id="tab-sc1">✅ Roteiro: Retry + Aceite (7 passos)</button>
+      <button id="tab-free">🧪 Modo Livre (Manual)</button>
+      <label class="file-btn" title="Carrega um JSON real salvo em .factory/work-items/">
+        📂 Abrir JSON (.factory)
+        <input type="file" id="json-upload" accept=".json" hidden />
+      </label>
+    </div>
+  </header>
+
+  <!-- STEPPER CONTROLS -->
+  <div class="stepper-bar" id="stepper-bar">
+    <div class="stepper-card">
+      <div class="stepper-top">
+        <div class="stepper-controls">
+          <button id="btn-first" title="Voltar ao passo 0">⏮ Início</button>
+          <button id="btn-prev">◀ Anterior</button>
+          <span class="step-badge mono" id="step-counter">Passo 0 / 12</span>
+          <button id="btn-next" class="btn-next">Próximo Passo ▶</button>
+          <button id="btn-play">▶ Auto (lento)</button>
+        </div>
+        <div class="kbd-hint">
+          Navegue com <kbd>←</kbd> <kbd>→</kbd> ou clique em qualquer passo abaixo:
+        </div>
+      </div>
+      <div class="timeline-dots" id="timeline-dots"></div>
+    </div>
+  </div>
+
+  <main>
+    <!-- LEFT: Clean Animated Diagram -->
+    <section class="card">
+      <div class="owner-banner cat-neutral" id="owner-banner">
+        <span id="owner-text">📦 Início — Item criado em Draft</span>
+        <span class="atomic-pill mono" id="atomic-pill">💾 .factory/work-items/WI-002.json</span>
+      </div>
+
+      <div class="canvas-wrap">
+        <svg id="fsm-svg" viewBox="0 0 980 465" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#52525b" />
+            </marker>
+            <marker id="arrow-hitl" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f59e0b" />
+            </marker>
+            <marker id="arrow-auto" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#38bdf8" />
+            </marker>
+            <marker id="arrow-danger" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f43f5e" />
+            </marker>
+            <marker id="arrow-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#10b981" />
+            </marker>
+            <filter id="glow-pulse" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="4.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Zone Boxes -->
+          <rect class="zone-box" x="16" y="18" width="230" height="430" stroke="rgba(245,158,11,0.32)" />
+          <text class="zone-label" x="30" y="40" fill="#f59e0b">1. HITL 1 (Entrada)</text>
+
+          <rect class="zone-box" x="266" y="18" width="388" height="270" stroke="rgba(56,189,248,0.32)" />
+          <text class="zone-label" x="280" y="40" fill="#38bdf8">2. Loop Autônomo (MaxAttempts = 3)</text>
+
+          <rect class="zone-box" x="266" y="308" width="388" height="140" stroke="rgba(244,63,94,0.38)" />
+          <text class="zone-label" x="280" y="330" fill="#f43f5e">3. Teto Automático (Circuit Breaker)</text>
+
+          <rect class="zone-box" x="674" y="18" width="290" height="430" stroke="rgba(16,185,129,0.32)" />
+          <text class="zone-label" x="688" y="40" fill="#10b981">4. HITL 2 (Aceite com Evidência)</text>
+
+          <!-- Edges -->
+          <path id="edge-Draft-AwaitingSpecApproval" class="edge-path" d="M 126 130 L 126 186" marker-end="url(#arrow)" />
+          <text id="lbl-Draft-AwaitingSpecApproval" class="edge-label" x="134" y="162">SubmitSpec</text>
+
+          <path id="edge-AwaitingSpecApproval-Draft" class="edge-path" d="M 76 186 C 52 162, 52 150, 76 130" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingSpecApproval-Draft" class="edge-label" x="22" y="162">Revise</text>
+
+          <path id="edge-AwaitingSpecApproval-Implementing" class="edge-path" d="M 224 220 L 296 220 C 315 220, 315 152, 315 148" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingSpecApproval-Implementing" class="edge-label" x="228" y="210">ApproveSpec</text>
+
+          <path id="edge-Implementing-Verifying" class="edge-path" d="M 436 102 C 462 76, 488 76, 514 102" marker-end="url(#arrow)" />
+          <text id="lbl-Implementing-Verifying" class="edge-label" x="434" y="72">BeginVerification</text>
+
+          <path id="edge-Verifying-Implementing" class="edge-path" d="M 514 134 C 488 176, 462 176, 436 134" marker-end="url(#arrow)" />
+          <text id="lbl-Verifying-Implementing" class="edge-label" x="428" y="184">Fail (attempts &lt; 3)</text>
+
+          <path id="edge-Verifying-EscalatedToHuman" class="edge-path" d="M 564 148 L 564 352" marker-end="url(#arrow)" />
+          <text id="lbl-Verifying-EscalatedToHuman" class="edge-label" x="572" y="256">Fail (3/3)</text>
+
+          <path id="edge-EscalatedToHuman-Implementing" class="edge-path" d="M 454 388 L 368 388 L 368 150" marker-end="url(#arrow)" />
+          <text id="lbl-EscalatedToHuman-Implementing" class="edge-label" x="276" y="274">Resume (reset=0)</text>
+
+          <path id="edge-EscalatedToHuman-AwaitingSpecApproval" class="edge-path" d="M 454 408 L 130 408 L 130 258" marker-end="url(#arrow)" />
+          <text id="lbl-EscalatedToHuman-AwaitingSpecApproval" class="edge-label" x="148" y="400">ResumeToSpec</text>
+
+          <path id="edge-Verifying-AwaitingAcceptance" class="edge-path" d="M 634 118 L 722 118" marker-end="url(#arrow)" />
+          <text id="lbl-Verifying-AwaitingAcceptance" class="edge-label" x="640" y="108">Pass + Evidence</text>
+
+          <path id="edge-AwaitingAcceptance-Implementing" class="edge-path" d="M 790 152 C 790 236, 412 236, 412 150" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingAcceptance-Implementing" class="edge-label" x="578" y="230">RequestChanges</text>
+
+          <path id="edge-AwaitingAcceptance-Accepted" class="edge-path" d="M 852 152 L 852 246" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingAcceptance-Accepted" class="edge-label" x="860" y="206">Accept</text>
+
+          <path id="edge-AwaitingAcceptance-Rejected" class="edge-path" d="M 760 152 C 730 220, 730 330, 760 362" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingAcceptance-Rejected" class="edge-label" x="692" y="328">Reject</text>
+
+          <path id="edge-EscalatedToHuman-Rejected" class="edge-path" d="M 624 392 L 732 392" marker-end="url(#arrow)" />
+          <text id="lbl-EscalatedToHuman-Rejected" class="edge-label" x="658" y="384">Reject</text>
+
+          <path id="edge-AwaitingSpecApproval-Rejected" class="edge-path" d="M 80 258 L 80 432 L 732 432 L 758 416" marker-end="url(#arrow)" />
+          <text id="lbl-AwaitingSpecApproval-Rejected" class="edge-label" x="148" y="426">Reject</text>
+
+          <!-- Nodes -->
+          <g id="node-Draft" class="node-group cat-neutral" data-state="Draft">
+            <rect class="node-rect" x="38" y="72" width="176" height="58" />
+            <text class="node-title" x="126" y="97" text-anchor="middle">Draft</text>
+            <text class="node-sub" x="126" y="115" text-anchor="middle">Sem spec aprovada</text>
+            <text class="tag-badge tag-now mono" x="126" y="64" text-anchor="middle" font-size="10" font-weight="700" fill="#fafafa">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="126" y="64" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-AwaitingSpecApproval" class="node-group cat-hitl" data-state="AwaitingSpecApproval">
+            <rect class="node-rect" x="38" y="188" width="186" height="66" />
+            <text class="node-title" x="131" y="216" text-anchor="middle">AwaitingSpecApproval</text>
+            <text class="node-sub" x="131" y="236" text-anchor="middle">PORTÃO HUMANO 1</text>
+            <text class="tag-badge tag-now mono" x="131" y="180" text-anchor="middle" font-size="10" font-weight="700" fill="#f59e0b">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="131" y="180" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-Implementing" class="node-group cat-auto" data-state="Implementing">
+            <rect class="node-rect" x="292" y="88" width="144" height="60" />
+            <text class="node-title" x="364" y="114" text-anchor="middle">Implementing</text>
+            <text class="node-sub" x="364" y="133" text-anchor="middle">ICodingAgent</text>
+            <text class="tag-badge tag-now mono" x="364" y="80" text-anchor="middle" font-size="10" font-weight="700" fill="#38bdf8">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="364" y="80" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-Verifying" class="node-group cat-auto" data-state="Verifying">
+            <rect class="node-rect" x="514" y="88" width="120" height="60" />
+            <text class="node-title" x="574" y="114" text-anchor="middle">Verifying</text>
+            <text class="node-sub" x="574" y="133" text-anchor="middle">IBuildVerifier</text>
+            <text class="tag-badge tag-now mono" x="574" y="80" text-anchor="middle" font-size="10" font-weight="700" fill="#38bdf8">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="574" y="80" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-EscalatedToHuman" class="node-group cat-danger" data-state="EscalatedToHuman">
+            <rect class="node-rect" x="454" y="354" width="170" height="66" />
+            <text class="node-title" x="539" y="382" text-anchor="middle">EscalatedToHuman</text>
+            <text class="node-sub" x="539" y="402" text-anchor="middle">PAUSADO (3/3)</text>
+            <text class="tag-badge tag-now mono" x="539" y="346" text-anchor="middle" font-size="10" font-weight="700" fill="#f43f5e">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="539" y="346" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-AwaitingAcceptance" class="node-group cat-hitl" data-state="AwaitingAcceptance">
+            <rect class="node-rect" x="724" y="84" width="194" height="66" />
+            <text class="node-title" x="821" y="112" text-anchor="middle">AwaitingAcceptance</text>
+            <text class="node-sub" x="821" y="132" text-anchor="middle">PORTÃO HUMANO 2</text>
+            <text class="tag-badge tag-now mono" x="821" y="76" text-anchor="middle" font-size="10" font-weight="700" fill="#f59e0b">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="821" y="76" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-Accepted" class="node-group cat-ok" data-state="Accepted">
+            <rect class="node-rect" x="760" y="248" width="174" height="58" />
+            <text class="node-title" x="847" y="273" text-anchor="middle">Accepted</text>
+            <text class="node-sub" x="847" y="292" text-anchor="middle">Terminal — Entregue</text>
+            <text class="tag-badge tag-now mono" x="847" y="240" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="847" y="240" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <g id="node-Rejected" class="node-group cat-neutral" data-state="Rejected">
+            <rect class="node-rect" x="734" y="362" width="174" height="58" />
+            <text class="node-title" x="821" y="387" text-anchor="middle">Rejected</text>
+            <text class="node-sub" x="821" y="406" text-anchor="middle">Terminal — Encerrado</text>
+            <text class="tag-badge tag-now mono" x="821" y="354" text-anchor="middle" font-size="10" font-weight="700" fill="#fafafa">● AGORA</text>
+            <text class="tag-badge tag-from mono" x="821" y="354" text-anchor="middle" font-size="9.5" fill="#a1a1aa">DE</text>
+          </g>
+
+          <!-- Animated Traveling Pulse Particle -->
+          <circle id="pulse-dot" r="8" cx="-50" cy="-50" fill="#38bdf8" filter="url(#glow-pulse)" opacity="0" />
+        </svg>
+      </div>
+
+      <!-- Manual Sandbox Controls (only visible in Modo Livre) -->
+      <div class="sandbox-box" id="sandbox-box">
+        <div class="ev-checks">
+          <strong style="color:#e4e4e7">Evidência HITL 2:</strong>
+          <label><input type="checkbox" id="ev-build" checked /> BuildSucceeded</label>
+          <label><input type="checkbox" id="ev-tests" checked /> TestsSucceeded</label>
+          <label><input type="checkbox" id="ev-diff" checked /> DiffSummary</label>
+          <label><input type="checkbox" id="ev-exec" checked /> ExecutionOutput</label>
+          <label style="margin-left:auto;color:#fda4af"><input type="checkbox" id="allow-invalid" /> Permitir cliques inválidos</label>
+        </div>
+        <div class="action-grid" id="manual-buttons"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Step-by-Step Storyboard & Code Inspector -->
+    <aside class="sidebar">
+      <!-- Current Step Explanation + Exact C# Code -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title" id="step-card-title">O que acontece neste passo</span>
+          <span class="mono" style="font-size:11px;color:var(--muted)" id="step-actor-tag">actor: -</span>
+        </div>
+        <div class="panel-body">
+          <div class="transition-pill mono" id="step-transition">Estado inicial: Draft</div>
+          <div class="step-headline" id="step-headline">Item criado em Draft</div>
+          <div class="step-desc" id="step-desc">
+            Clique em <strong>Próximo Passo ▶</strong> (ou tecla <kbd>→</kbd>) para percorrer cada portão e ver o <code class="mono">MaxAttempts = 3</code> funcionando passo a passo.
+          </div>
+
+          <div class="code-box">
+            <div class="code-file mono">
+              <span id="code-filename">WorkItemContext.cs</span>
+              <span id="code-method">Create()</span>
+            </div>
+            <pre class="code-snippet" id="code-snippet"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- MaxAttempts Live Gauge + State Flags -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Contador MaxAttempts &amp; Flags</span>
+          <span class="mono" style="font-size:11px;color:var(--dim)">teto = 3</span>
+        </div>
+        <div class="panel-body">
+          <div class="attempts-row">
+            <span style="font-size:12.5px;color:var(--muted)" id="circuit-text">Circuit Breaker: Fechado</span>
+            <span class="attempts-num mono" id="attempt-num">0 / 3</span>
+          </div>
+          <div class="attempt-slots">
+            <div class="slot" id="slot-1"></div>
+            <div class="slot" id="slot-2"></div>
+            <div class="slot" id="slot-3"></div>
+          </div>
+
+          <div class="kv-grid">
+            <div class="kv-item">
+              <span class="kv-label">IsSpecApproved (HITL 1)</span>
+              <span class="kv-val mono" id="kv-spec">false</span>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">CanRunAutonomousStep</span>
+              <span class="kv-val mono" id="kv-auto">false</span>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">IsWaitingForHuman</span>
+              <span class="kv-val mono" id="kv-human">false</span>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">Evidence (HITL 2)</span>
+              <span class="kv-val mono" id="kv-ev">null</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Collapsible Live JSON -->
+      <details>
+        <summary>
+          <span>WorkItemSnapshot (JSON em disco)</span>
+          <span class="mono" style="font-weight:500">expandir ▾</span>
+        </summary>
+        <pre class="json-view" id="json-preview"></pre>
+      </details>
+    </aside>
+  </main>
+
+  <div class="toast mono" id="toast"></div>
+
+  <script>
+    // =========================================================================
+    // Code snippets reais do projeto para exibir a cada passo
+    // =========================================================================
+    const CODE = {
+      create: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "Create()",
+        html: `public const int DefaultMaxAttempts = 3;\n` +
+              `<span class="hl-line">state: WorkItemState.Draft, attemptCount: 0, maxAttempts: 3</span>` +
+              `isSpecApproved: false;`
+      },
+      submitSpec: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "SubmitForSpecApproval()",
+        html: `EnsureState(WorkItemState.Draft, WorkItemState.AwaitingSpecApproval);\n` +
+              `SpecPath = specPath; AdrPath = adrPath;\n` +
+              `<span class="hl-line hitl">TransitionTo(WorkItemState.AwaitingSpecApproval, ...);</span>`
+      },
+      approveSpec: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "ApproveSpec() — HITL 1",
+        html: `EnsureState(WorkItemState.AwaitingSpecApproval, WorkItemState.Implementing);\n` +
+              `<span class="hl-line hitl">IsSpecApproved = true; // destrava o loop autônomo</span>` +
+              `<span class="hl-line hitl">TransitionTo(WorkItemState.Implementing, ...);</span>`
+      },
+      beginVerify: {
+        file: "src/Factory.Orchestrator/Engine/WorkflowEngine.cs",
+        method: "RunAutonomousLoopAsync()",
+        html: `while (context.CanRunAutonomousStep) {\n` +
+              `  var agentResult = await _codingAgent.ExecuteAsync(context);\n` +
+              `<span class="hl-line">  context.BeginVerification("orchestrator"); // Implementing → Verifying</span>` +
+              `  await _store.SaveAsync(context);\n}`
+      },
+      failRetry: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "RecordVerificationFailure()",
+        html: `<span class="hl-line">AttemptCount++; // ainda abaixo do teto (&lt; 3)</span>` +
+              `LastFailureReason = failureReason;\n` +
+              `if (AttemptCount >= MaxAttempts) { ... }\n` +
+              `<span class="hl-line">TransitionTo(WorkItemState.Implementing, ...); // tenta de novo</span>`
+      },
+      failEscalate: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "RecordVerificationFailure() — TETO!",
+        html: `<span class="hl-line danger">AttemptCount++; // chegou em 3!</span>` +
+              `<span class="hl-line danger">if (AttemptCount >= MaxAttempts) // 3 >= 3 → TRUE</span>` +
+              `<span class="hl-line danger">  TransitionTo(WorkItemState.EscalatedToHuman, ...);</span>` +
+              `// WorkflowEngine vê CanRunAutonomousStep == false e PARA o while!`
+      },
+      resume: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "ResumeFromEscalation()",
+        html: `EnsureState(WorkItemState.EscalatedToHuman, WorkItemState.Implementing);\n` +
+              `<span class="hl-line hitl">AttemptCount = 0; // zera o contador para novo orçamento de 3</span>` +
+              `<span class="hl-line hitl">TransitionTo(WorkItemState.Implementing, guidance);</span>`
+      },
+      verifyPass: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "RecordVerificationSuccess() — Gate HITL 2",
+        html: `if (evidence is null || !evidence.IsSufficientForAcceptance)\n` +
+              `  throw new InvalidStateTransitionException(...);\n` +
+              `<span class="hl-line ok">Evidence = evidence; // build + tests + diff + execução OK</span>` +
+              `<span class="hl-line ok">TransitionTo(WorkItemState.AwaitingAcceptance, ...);</span>`
+      },
+      accept: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "Accept() — HITL 2",
+        html: `EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);\n` +
+              `<span class="hl-line ok">TransitionTo(WorkItemState.Accepted, "HITL 2 accepted...");</span>` +
+              `// Estado terminal! Histórico completo salvo em JSON.`
+      },
+      custom: {
+        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        method: "TransitionTo()",
+        html: `<span class="hl-line">State = nextState;</span>` +
+              `_transitionHistory.Add(new StateTransition(from, to, reason, actor));`
+      }
+    };
+
+    const STATE_META = {
+      Draft:                { cat: "neutral", owner: "📦 Draft — Item criado (loop bloqueado)" },
+      AwaitingSpecApproval: { cat: "hitl",    owner: "🧑 HUMANO NO CONTROLE — HITL 1 (Aprovar Spec & ADR)" },
+      Implementing:         { cat: "auto",    owner: "🤖 ENGINE AUTÔNOMA — ICodingAgent implementando" },
+      Verifying:            { cat: "auto",    owner: "⚙️ ENGINE AUTÔNOMA — IBuildVerifier validando via SO" },
+      EscalatedToHuman:     { cat: "danger",  owner: "🛑 CIRCUIT BREAKER (3/3) — Loop pausado, humano assume" },
+      AwaitingAcceptance:   { cat: "hitl",    owner: "🧑 HUMANO NO CONTROLE — HITL 2 (Aceite com Evidência)" },
+      Accepted:             { cat: "ok",      owner: "✅ CONCLUÍDO — Aceito no HITL 2 (estado terminal)" },
+      Rejected:             { cat: "neutral", owner: "⛔ ENCERRADO — Rejeitado (estado terminal)" }
+    };
+
+    // =========================================================================
+    // Construtor de roteiros passo a passo (cada passo guarda o snapshot exato)
+    // =========================================================================
+    function buildScenario2() {
+      const steps = [];
+      let s = {
+        id: "WI-002", title: "Handle cyclic project references",
+        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        specPath: null, adrPath: null, isSpecApproved: false,
+        lastFailureReason: null, evidence: null, transitionHistory: []
+      };
+
+      const pushStep = (info, mutator) => {
+        const from = s.state;
+        s = JSON.parse(JSON.stringify(s));
+        if (mutator) mutator(s);
+        if (info.record !== false) {
+          s.transitionHistory.push({
+            from, to: s.state, reason: info.reason || info.headline,
+            actor: info.actor, occurredAtUtc: new Date().toISOString()
+          });
+        }
+        steps.push({ ...info, from: info.record === false ? null : from, to: s.state, snapshot: JSON.parse(JSON.stringify(s)) });
+      };
+
+      pushStep({
+        record: false, chip: "0. Início", actor: "system", color: "#a1a1aa", code: CODE.create,
+        headline: "Item criado em Draft",
+        desc: "O WorkItem nasce em Draft com AttemptCount = 0 e MaxAttempts = 3. O loop autônomo NÃO pode rodar porque IsSpecApproved é false."
+      });
+
+      pushStep({
+        chip: "1. Spec", actor: "human", color: "#f59e0b", code: CODE.submitSpec,
+        headline: "Submete Spec + ADR para o HITL 1",
+        desc: "Após o grilling, o item entra em AwaitingSpecApproval. Mesmo se alguém chamar o WorkflowEngine agora, ele não executa nada."
+      }, st => { st.specPath = "docs/specs/repo2mermaid.md"; st.adrPath = "docs/adr/001.md"; st.state = "AwaitingSpecApproval"; });
+
+      pushStep({
+        chip: "2. HITL 1", actor: "carlos", color: "#f59e0b", code: CODE.approveSpec,
+        headline: "Humano aprova no HITL 1 (ApproveSpec)",
+        desc: "IsSpecApproved vira true e o estado vai para Implementing. A partir daqui CanRunAutonomousStep é true e o loop autônomo assume."
+      }, st => { st.isSpecApproved = true; st.state = "Implementing"; });
+
+      pushStep({
+        chip: "3. Tent. 1", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
+        headline: "Tentativa 1/3: Agente implementa → Verifying",
+        desc: "O WorkflowEngine chama ICodingAgent e move para Verifying para rodar dotnet build / dotnet test."
+      }, st => { st.state = "Verifying"; });
+
+      pushStep({
+        chip: "4. Falha 1", actor: "orchestrator", color: "#38bdf8", code: CODE.failRetry,
+        headline: "Falha #1 (AttemptCount = 1/3) → Volta p/ Implementing",
+        reason: "Attempt 1 failed: cycle detection stack overflow.",
+        desc: "A verificação falhou. AttemptCount sobe para 1. Como 1 < 3, o teto NÃO foi atingido: a FSM retorna para Implementing com o erro em LastFailureReason."
+      }, st => { st.attemptCount = 1; st.lastFailureReason = "Attempt 1 failed: cycle detection stack overflow."; st.state = "Implementing"; });
+
+      pushStep({
+        chip: "5. Tent. 2", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
+        headline: "Tentativa 2/3: Agente corrige → Verifying",
+        desc: "O agente lê o erro da tentativa 1, aplica nova correção e envia novamente para verificação."
+      }, st => { st.state = "Verifying"; });
+
+      pushStep({
+        chip: "6. Falha 2", actor: "orchestrator", color: "#f59e0b", code: CODE.failRetry,
+        headline: "Falha #2 (AttemptCount = 2/3) → Última chance",
+        reason: "Attempt 2 failed: missing visited node set.",
+        desc: "AttemptCount sobe para 2. Como 2 < 3, volta para Implementing mais uma vez. Agora o medidor fica amarelo: próxima falha dispara o Circuit Breaker."
+      }, st => { st.attemptCount = 2; st.lastFailureReason = "Attempt 2 failed: missing visited node set."; st.state = "Implementing"; });
+
+      pushStep({
+        chip: "7. Tent. 3", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
+        headline: "Tentativa 3/3 (última): Agente tenta de novo → Verifying",
+        desc: "Terceira execução dentro do loop autônomo, ainda sem interromper o humano."
+      }, st => { st.state = "Verifying"; });
+
+      pushStep({
+        chip: "8. TETO 3/3!", actor: "orchestrator", color: "#f43f5e", code: CODE.failEscalate,
+        headline: "STOP! AttemptCount == 3 → EscalatedToHuman",
+        reason: "Reached MaxAttempts (3). Last failure: output graph order unstable.",
+        desc: "A 3ª falha faz AttemptCount >= MaxAttempts (3 >= 3). A FSM muda para EscalatedToHuman, CanRunAutonomousStep vira false e o while do WorkflowEngine PARA e salva o JSON no disco!"
+      }, st => { st.attemptCount = 3; st.lastFailureReason = "Attempt 3 failed: output graph order unstable."; st.state = "EscalatedToHuman"; });
+
+      pushStep({
+        chip: "9. Retomada", actor: "carlos", color: "#38bdf8", code: CODE.resume,
+        headline: "Humano destrava (ResumeFromEscalation) e zera 0/3",
+        reason: "Human resumed: Sort nodes deterministically by project name.",
+        desc: "O humano analisa o erro, dá orientação técnica e chama ResumeFromEscalation. Isso ZERA AttemptCount para 0/3 e devolve o item para Implementing."
+      }, st => { st.attemptCount = 0; st.lastFailureReason = null; st.state = "Implementing"; });
+
+      pushStep({
+        chip: "10. Verif.", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
+        headline: "Nova tentativa (1/3) com a dica do humano → Verifying",
+        desc: "O agente aplica a ordenação determinística orientada pelo humano e dispara o gate de verificação."
+      }, st => { st.state = "Verifying"; });
+
+      pushStep({
+        chip: "11. HITL 2", actor: "orchestrator", color: "#10b981", code: CODE.verifyPass,
+        headline: "Passou com AcceptanceEvidence completa → HITL 2",
+        desc: "BuildSucceeded, TestsSucceeded, DiffSummary e ExecutionOutput estão todos válidos! O loop para automaticamente em AwaitingAcceptance aguardando o humano."
+      }, st => {
+        st.evidence = { buildSucceeded: true, testsSucceeded: true, diffSummary: "2 files changed", executionOutput: "exit code 0", collectedAtUtc: new Date().toISOString() };
+        st.state = "AwaitingAcceptance";
+      });
+
+      pushStep({
+        chip: "12. Aceito", actor: "carlos", color: "#10b981", code: CODE.accept,
+        headline: "Humano aceita no HITL 2 (Accept) → Accepted",
+        desc: "Com base na evidência objetiva (sem precisar revisar linha a linha manualmente), o humano aprova e encerra o item em Accepted."
+      }, st => { st.state = "Accepted"; });
+
+      return steps;
+    }
+
+    function buildScenario1() {
+      const steps = [];
+      let s = {
+        id: "WI-001", title: "Repo2Mermaid CLI bootstrap",
+        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        specPath: null, adrPath: null, isSpecApproved: false,
+        lastFailureReason: null, evidence: null, transitionHistory: []
+      };
+
+      const pushStep = (info, mutator) => {
+        const from = s.state;
+        s = JSON.parse(JSON.stringify(s));
+        if (mutator) mutator(s);
+        if (info.record !== false) {
+          s.transitionHistory.push({
+            from, to: s.state, reason: info.reason || info.headline,
+            actor: info.actor, occurredAtUtc: new Date().toISOString()
+          });
+        }
+        steps.push({ ...info, from: info.record === false ? null : from, to: s.state, snapshot: JSON.parse(JSON.stringify(s)) });
+      };
+
+      pushStep({ record: false, chip: "0. Início", actor: "system", color: "#a1a1aa", code: CODE.create, headline: "Item criado em Draft", desc: "WorkItem WI-001 criado. Ainda não passou pelo Portão Humano 1." });
+      pushStep({ chip: "1. Spec", actor: "human", color: "#f59e0b", code: CODE.submitSpec, headline: "Submete Spec + ADR → HITL 1", desc: "Fica parado em AwaitingSpecApproval aguardando aprovação humana." }, st => { st.specPath = "docs/specs/repo2mermaid.md"; st.adrPath = "docs/adr/001.md"; st.state = "AwaitingSpecApproval"; });
+      pushStep({ chip: "2. HITL 1", actor: "carlos", color: "#f59e0b", code: CODE.approveSpec, headline: "HITL 1 aprovado → Implementing", desc: "Humano aprova a Spec/ADR. O loop autônomo inicia." }, st => { st.isSpecApproved = true; st.state = "Implementing"; });
+      pushStep({ chip: "3. Verif. 1", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify, headline: "Agente entrega tentativa 1 → Verifying", desc: "Gate de SO roda dotnet build e dotnet test." }, st => { st.state = "Verifying"; });
+      pushStep({ chip: "4. Retry", actor: "orchestrator", color: "#38bdf8", code: CODE.failRetry, headline: "Falha 1/3 → Auto-retry em Implementing", reason: "1 assertion failed on .slnx parser.", desc: "AttemptCount vai para 1/3. Como é menor que 3, o loop tenta corrigir sozinho sem incomodar o humano." }, st => { st.attemptCount = 1; st.lastFailureReason = "1 assertion failed on .slnx parser."; st.state = "Implementing"; });
+      pushStep({ chip: "5. Verif. 2", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify, headline: "Agente corrige (tentativa 2) → Verifying", desc: "Nova rodada do verificador determinístico." }, st => { st.state = "Verifying"; });
+      pushStep({ chip: "6. HITL 2", actor: "orchestrator", color: "#10b981", code: CODE.verifyPass, headline: "Passou com evidência completa → HITL 2", desc: "Loop autônomo pausa em AwaitingAcceptance com build, testes, diff e execução verdes." }, st => { st.evidence = { buildSucceeded: true, testsSucceeded: true, diffSummary: "1 file changed", executionOutput: "exit code 0", collectedAtUtc: new Date().toISOString() }; st.state = "AwaitingAcceptance"; });
+      pushStep({ chip: "7. Aceito", actor: "carlos", color: "#10b981", code: CODE.accept, headline: "HITL 2 aceito → Accepted", desc: "Humano valida a evidência e finaliza o WorkItem." }, st => { st.state = "Accepted"; });
+
+      return steps;
+    }
+
+    // =========================================================================
+    // App State
+    // =========================================================================
+    let mode = "sc2"; // "sc2" | "sc1" | "json" | "free"
+    let steps = buildScenario2();
+    let stepIndex = 0;
+    let playTimer = null;
+
+    // For free sandbox mode
+    let freeCtx = null;
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      document.getElementById("btn-play").textContent = "▶ Auto (lento)";
+    }
+
+    function animateEdge(from, to, color) {
+      document.querySelectorAll(".edge-path").forEach(p => {
+        p.classList.remove("active-edge");
+        p.style.stroke = "#3f3f46";
+        p.setAttribute("marker-end", "url(#arrow)");
+      });
+      document.querySelectorAll(".edge-label").forEach(l => l.classList.remove("active-label"));
+
+      if (!from || !to) return;
+      const path = document.getElementById(`edge-${from}-${to}`);
+      const label = document.getElementById(`lbl-${from}-${to}`);
+      if (!path) return;
+
+      const markerMap = { "#f59e0b": "url(#arrow-hitl)", "#38bdf8": "url(#arrow-auto)", "#f43f5e": "url(#arrow-danger)", "#10b981": "url(#arrow-ok)" };
+      path.classList.add("active-edge");
+      path.style.stroke = color;
+      path.setAttribute("marker-end", markerMap[color] || "url(#arrow-auto)");
+      if (label) label.classList.add("active-label");
+
+      const dot = document.getElementById("pulse-dot");
+      const total = path.getTotalLength();
+      const start = performance.now();
+      const dur = 560;
+      dot.setAttribute("fill", color);
+      dot.setAttribute("opacity", "1");
+
+      function tick(now) {
+        const t = Math.min((now - start) / dur, 1);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const pt = path.getPointAtLength(total * eased);
+        dot.setAttribute("cx", pt.x);
+        dot.setAttribute("cy", pt.y);
+        if (t < 1) requestAnimationFrame(tick);
+        else dot.setAttribute("opacity", "0");
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function flashAtomic(id) {
+      const p = document.getElementById("atomic-pill");
+      p.textContent = `💾 .tmp → Flush → Move → ${id}.json`;
+      p.classList.add("flash");
+      clearTimeout(p._t);
+      p._t = setTimeout(() => {
+        p.classList.remove("flash");
+        p.textContent = `💾 .factory/work-items/${id}.json`;
+      }, 850);
+    }
+
+    function renderStep(animate = true) {
+      const cur = steps[stepIndex];
+      const snap = cur.snapshot;
+      const meta = STATE_META[snap.state];
+
+      // Stepper controls
+      document.getElementById("step-counter").textContent = `Passo ${stepIndex} / ${steps.length - 1}`;
+      document.getElementById("btn-first").disabled = stepIndex === 0;
+      document.getElementById("btn-prev").disabled = stepIndex === 0;
+      document.getElementById("btn-next").disabled = stepIndex === steps.length - 1;
+
+      // Timeline chips
+      const dots = document.getElementById("timeline-dots");
+      dots.innerHTML = steps.map((st, idx) => {
+        const stCat = STATE_META[st.to].cat;
+        const cls = idx === stepIndex ? `current cat-${stCat}` : idx < stepIndex ? "done" : "";
+        return `<button class="step-chip ${cls}" data-idx="${idx}">${st.chip}</button>`;
+      }).join("");
+      dots.querySelectorAll(".step-chip").forEach(btn => {
+        btn.onclick = () => {
+          stopPlay();
+          stepIndex = Number(btn.dataset.idx);
+          renderStep(true);
+        };
+      });
+
+      renderCommon(snap, cur.from, cur.to, cur.color, cur.actor, cur.headline, cur.desc, cur.code, animate);
+    }
+
+    function renderCommon(snap, from, to, color, actor, headline, desc, codeObj, animate) {
+      const meta = STATE_META[snap.state];
+
+      // Banner
+      const banner = document.getElementById("owner-banner");
+      banner.className = `owner-banner cat-${meta.cat}`;
+      document.getElementById("owner-text").textContent = meta.owner;
+
+      // Nodes highlight (AGORA vs DE)
+      document.querySelectorAll(".node-group").forEach(g => {
+        g.classList.toggle("is-active", g.dataset.state === snap.state);
+        g.classList.toggle("is-prev", Boolean(from) && from !== snap.state && g.dataset.state === from);
+      });
+
+      if (animate) {
+        animateEdge(from, to, color);
+        if (from) flashAtomic(snap.id);
+      }
+
+      // Inspector
+      document.getElementById("step-actor-tag").textContent = `actor: ${actor}`;
+      document.getElementById("step-transition").textContent = from ? `${from}  →  ${to}` : `Estado inicial: ${to}`;
+      document.getElementById("step-headline").textContent = headline;
+      document.getElementById("step-desc").textContent = desc;
+
+      document.getElementById("code-filename").textContent = codeObj.file;
+      document.getElementById("code-method").textContent = codeObj.method;
+      document.getElementById("code-snippet").innerHTML = codeObj.html;
+
+      // Gauge
+      document.getElementById("attempt-num").textContent = `${snap.attemptCount} / ${snap.maxAttempts}`;
+      for (let i = 1; i <= 3; i++) {
+        const slot = document.getElementById(`slot-${i}`);
+        slot.className = "slot";
+        if (i <= snap.attemptCount) {
+          slot.classList.add(snap.attemptCount >= 3 ? "u3" : snap.attemptCount === 2 ? "u2" : "u1");
+        }
+      }
+
+      const ct = document.getElementById("circuit-text");
+      if (snap.state === "EscalatedToHuman") ct.innerHTML = `<strong style="color:#fda4af">🛑 ABERTO — Pausou no teto 3/3</strong>`;
+      else if (snap.attemptCount === 2) ct.innerHTML = `<span style="color:#fcd34d">⚠️ Próxima falha dispara o teto!</span>`;
+      else ct.textContent = "Circuit Breaker: Fechado";
+
+      // Flags
+      const canAuto = snap.state === "Implementing" || snap.state === "Verifying";
+      const waitHuman = ["AwaitingSpecApproval", "EscalatedToHuman", "AwaitingAcceptance"].includes(snap.state);
+      document.getElementById("kv-spec").textContent = String(snap.isSpecApproved);
+      document.getElementById("kv-auto").textContent = String(canAuto);
+      document.getElementById("kv-human").textContent = String(waitHuman);
+      document.getElementById("kv-ev").textContent = snap.evidence ? "Completa ✓" : "null";
+
+      // JSON
+      document.getElementById("json-preview").textContent = JSON.stringify(snap, null, 2);
+    }
+
+    // =========================================================================
+    // Mode switching
+    // =========================================================================
+    function setTab(newMode) {
+      stopPlay();
+      mode = newMode;
+      document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("tab-active", "tab-danger"));
+      document.getElementById("stepper-bar").style.display = mode === "free" ? "none" : "block";
+      document.getElementById("sandbox-box").classList.toggle("visible", mode === "free");
+
+      if (mode === "sc2") {
+        document.getElementById("tab-sc2").classList.add("tab-active", "tab-danger");
+        steps = buildScenario2();
+        stepIndex = 0;
+        renderStep(true);
+      } else if (mode === "sc1") {
+        document.getElementById("tab-sc1").classList.add("tab-active");
+        steps = buildScenario1();
+        stepIndex = 0;
+        renderStep(true);
+      } else if (mode === "free") {
+        document.getElementById("tab-free").classList.add("tab-active");
+        initFreeMode();
+      }
+    }
+
+    // =========================================================================
+    // Free Sandbox Mode
+    // =========================================================================
+    function flashToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      clearTimeout(t._t);
+      t._t = setTimeout(() => t.classList.remove("show"), 3000);
+    }
+
+    function initFreeMode() {
+      freeCtx = {
+        id: "WI-FREE", title: "Sandbox interativo",
+        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        specPath: null, adrPath: null, isSpecApproved: false,
+        lastFailureReason: null, evidence: null, transitionHistory: []
+      };
+      renderCommon(freeCtx, null, "Draft", "#a1a1aa", "human", "Modo Livre (Sandbox)", "Clique nos botões abaixo do diagrama para disparar manualmente cada transição da FSM.", CODE.create, true);
+      renderManualButtons();
+    }
+
+    function renderManualButtons() {
+      const allowInvalid = document.getElementById("allow-invalid").checked;
+      const box = document.getElementById("manual-buttons");
+      const btns = [
+        { label: "SubmitForSpecApproval", cls: "btn-hitl", ok: ["Draft"], run: () => doFree("AwaitingSpecApproval", "#f59e0b", "human", "HITL 1 aguardando Spec/ADR", "Spec enviada para aprovação humana.", CODE.submitSpec, c => { c.specPath = "docs/specs/demo.md"; c.adrPath = "docs/adr/001.md"; }) },
+        { label: "ApproveSpec (HITL 1)", cls: "btn-hitl", ok: ["AwaitingSpecApproval"], run: () => doFree("Implementing", "#f59e0b", "carlos", "HITL 1 aprovado", "IsSpecApproved = true. Loop liberado.", CODE.approveSpec, c => { c.isSpecApproved = true; }) },
+        { label: "BeginVerification", cls: "btn-primary", ok: ["Implementing"], run: () => doFree("Verifying", "#38bdf8", "orchestrator", "Agente → Verifying", "Executando gate determinístico de SO.", CODE.beginVerify) },
+        { label: "Verify: FAIL (+1)", cls: "btn-danger", ok: ["Verifying"], run: () => {
+          const nextAttempt = freeCtx.attemptCount + 1;
+          if (nextAttempt >= freeCtx.maxAttempts) {
+            doFree("EscalatedToHuman", "#f43f5e", "orchestrator", "Teto 3/3 atingido → EscalatedToHuman", "Circuit Breaker aberto! Loop pausado.", CODE.failEscalate, c => { c.attemptCount = nextAttempt; c.lastFailureReason = "Falha 3/3"; });
+          } else {
+            doFree("Implementing", "#38bdf8", "orchestrator", `Falha ${nextAttempt}/3 → Retry`, "Ainda abaixo do teto. Volta para Implementing.", CODE.failRetry, c => { c.attemptCount = nextAttempt; c.lastFailureReason = `Falha ${nextAttempt}/3`; });
+          }
+        }},
+        { label: "Verify: PASS (+ Evidência)", cls: "btn-ok", ok: ["Verifying"], run: () => {
+          const ok = document.getElementById("ev-build").checked && document.getElementById("ev-tests").checked && document.getElementById("ev-diff").checked && document.getElementById("ev-exec").checked;
+          if (!ok) return flashToast("InvalidStateTransitionException: AcceptanceEvidence incompleta! Marque os 4 itens.");
+          doFree("AwaitingAcceptance", "#10b981", "orchestrator", "Evidência completa → HITL 2", "Loop pausado aguardando aceite final.", CODE.verifyPass, c => { c.evidence = { buildSucceeded: true, testsSucceeded: true, diffSummary: "OK", executionOutput: "exit 0" }; });
+        }},
+        { label: "ResumeFromEscalation (0/3)", cls: "btn-primary", ok: ["EscalatedToHuman"], run: () => doFree("Implementing", "#38bdf8", "carlos", "Humano retomou → 0/3", "AttemptCount zerado e devolvido ao loop.", CODE.resume, c => { c.attemptCount = 0; c.lastFailureReason = null; }) },
+        { label: "Accept (HITL 2)", cls: "btn-ok", ok: ["AwaitingAcceptance"], run: () => doFree("Accepted", "#10b981", "carlos", "HITL 2 Aceito", "Item entregue com evidência.", CODE.accept) },
+        { label: "RequestChanges", cls: "btn-hitl", ok: ["AwaitingAcceptance"], run: () => doFree("Implementing", "#f59e0b", "carlos", "Ajuste pedido no HITL 2", "Evidência limpa e AttemptCount zerado.", CODE.custom, c => { c.attemptCount = 0; c.evidence = null; }) },
+        { label: "Reject", cls: "btn-danger", ok: ["AwaitingSpecApproval", "EscalatedToHuman", "AwaitingAcceptance"], run: () => doFree("Rejected", "#f43f5e", "carlos", "Item Rejeitado", "Encerrado em estado terminal.", CODE.custom) },
+        { label: "↺ Reset", cls: "", ok: ["Draft","AwaitingSpecApproval","Implementing","Verifying","EscalatedToHuman","AwaitingAcceptance","Accepted","Rejected"], run: () => initFreeMode() }
+      ];
+
+      box.innerHTML = "";
+      btns.forEach(b => {
+        const valid = b.ok.includes(freeCtx.state);
+        if (!valid && !allowInvalid) return;
+        const el = document.createElement("button");
+        el.textContent = valid ? b.label : `🚫 ${b.label}`;
+        el.className = valid ? b.cls : "";
+        el.onclick = () => {
+          if (!valid) return flashToast(`InvalidStateTransitionException: '${b.label}' não é válido no estado '${freeCtx.state}'.`);
+          b.run();
+        };
+        box.appendChild(el);
+      });
+    }
+
+    function doFree(to, color, actor, headline, desc, codeObj, mutator) {
+      const from = freeCtx.state;
+      if (mutator) mutator(freeCtx);
+      freeCtx.state = to;
+      freeCtx.transitionHistory.push({ from, to, reason: headline, actor, occurredAtUtc: new Date().toISOString() });
+      renderCommon(freeCtx, from, to, color, actor, headline, desc, codeObj, true);
+      renderManualButtons();
+    }
+
+    // =========================================================================
+    // Event bindings & Keyboard Navigation
+    // =========================================================================
+    document.getElementById("tab-sc2").onclick = () => setTab("sc2");
+    document.getElementById("tab-sc1").onclick = () => setTab("sc1");
+    document.getElementById("tab-free").onclick = () => setTab("free");
+    document.getElementById("allow-invalid").onchange = renderManualButtons;
+
+    document.getElementById("btn-first").onclick = () => { stopPlay(); stepIndex = 0; renderStep(true); };
+    document.getElementById("btn-prev").onclick = () => { stopPlay(); if (stepIndex > 0) { stepIndex--; renderStep(true); } };
+    document.getElementById("btn-next").onclick = () => { stopPlay(); if (stepIndex < steps.length - 1) { stepIndex++; renderStep(true); } };
+
+    document.getElementById("btn-play").onclick = () => {
+      if (playTimer) return stopPlay();
+      if (stepIndex >= steps.length - 1) stepIndex = 0;
+      document.getElementById("btn-play").textContent = "⏸ Pausar";
+      playTimer = setInterval(() => {
+        if (stepIndex < steps.length - 1) {
+          stepIndex++;
+          renderStep(true);
+        } else {
+          stopPlay();
+        }
+      }, 2400);
+    };
+
+    document.addEventListener("keydown", e => {
+      if (mode === "free") return;
+      if (e.key === "ArrowRight") { stopPlay(); if (stepIndex < steps.length - 1) { stepIndex++; renderStep(true); } }
+      else if (e.key === "ArrowLeft") { stopPlay(); if (stepIndex > 0) { stepIndex--; renderStep(true); } }
+    });
+
+    // Load real .factory/work-items/*.json into Step-by-Step Storyboard!
+    document.getElementById("json-upload").onchange = e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const snap = JSON.parse(String(reader.result));
+          if (!snap.id || !Array.isArray(snap.transitionHistory)) throw new Error("JSON inválido.");
+          stopPlay();
+          mode = "json";
+          document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("tab-active", "tab-danger"));
+          document.getElementById("stepper-bar").style.display = "block";
+          document.getElementById("sandbox-box").classList.remove("visible");
+
+          let running = {
+            id: snap.id, title: snap.title || snap.id, state: "Draft", attemptCount: 0,
+            maxAttempts: snap.maxAttempts || 3, specPath: snap.specPath, adrPath: snap.adrPath,
+            isSpecApproved: false, lastFailureReason: null, evidence: null, transitionHistory: []
+          };
+          const built = [{
+            chip: "0. Início", from: null, to: "Draft", actor: "system", color: "#a1a1aa",
+            headline: `Arquivo carregado: ${file.name}`, desc: "Use Próximo Passo ▶ ou ← → para percorrer o histórico real gravado pelo .NET.",
+            code: CODE.create, snapshot: JSON.parse(JSON.stringify(running))
+          }];
+
+          snap.transitionHistory.forEach((t, i) => {
+            running = JSON.parse(JSON.stringify(running));
+            running.state = t.to;
+            if (t.to === "EscalatedToHuman") running.attemptCount = running.maxAttempts;
+            else if (t.from === "Verifying" && t.to === "Implementing") running.attemptCount += 1;
+            else if (t.from === "EscalatedToHuman" || (t.from === "AwaitingAcceptance" && t.to === "Implementing")) running.attemptCount = 0;
+            if (t.from === "AwaitingSpecApproval" && t.to === "Implementing") running.isSpecApproved = true;
+            if (t.to === "AwaitingAcceptance") running.evidence = snap.evidence;
+            running.transitionHistory.push(t);
+
+            const color = t.to === "EscalatedToHuman" ? "#f43f5e"
+              : t.to === "Accepted" || t.to === "AwaitingAcceptance" ? "#10b981"
+              : t.to === "Implementing" || t.to === "Verifying" ? "#38bdf8" : "#f59e0b";
+
+            built.push({
+              chip: `${i + 1}. ${t.to.slice(0, 7)}`, from: t.from, to: t.to, actor: t.actor, color,
+              headline: `${t.from} → ${t.to}`, desc: t.reason, code: CODE.custom,
+              snapshot: JSON.parse(JSON.stringify(running))
+            });
+          });
+
+          steps = built;
+          stepIndex = 0;
+          renderStep(true);
+        } catch (err) {
+          flashToast(`Erro ao ler JSON: ${err.message}`);
+        } finally {
+          e.target.value = "";
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    // Start paused at Step 0 of Scenario 2 (MaxAttempts) so the user steps at their own pace!
+    setTab("sc2");
+  </script>
+</body>
+</html>

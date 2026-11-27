@@ -1,0 +1,403 @@
+namespace Factory.Core.Domain;
+
+public sealed class WorkItemContext
+{
+    public const int DefaultMaxAttempts = 3;
+
+    private readonly List<StateTransition> _transitionHistory;
+
+    private WorkItemContext(
+        string id,
+        string title,
+        WorkItemState state,
+        int attemptCount,
+        int maxAttempts,
+        string? specPath,
+        string? adrPath,
+        bool isSpecApproved,
+        string? lastFailureReason,
+        AcceptanceEvidence? evidence,
+        IEnumerable<StateTransition> transitionHistory)
+    {
+        Id = id;
+        Title = title;
+        State = state;
+        AttemptCount = attemptCount;
+        MaxAttempts = maxAttempts;
+        SpecPath = specPath;
+        AdrPath = adrPath;
+        IsSpecApproved = isSpecApproved;
+        LastFailureReason = lastFailureReason;
+        Evidence = evidence;
+        _transitionHistory = [.. transitionHistory];
+    }
+
+    public string Id { get; }
+    public string Title { get; }
+    public WorkItemState State { get; private set; }
+    public int AttemptCount { get; private set; }
+    public int MaxAttempts { get; }
+    public string? SpecPath { get; private set; }
+    public string? AdrPath { get; private set; }
+    public bool IsSpecApproved { get; private set; }
+    public string? LastFailureReason { get; private set; }
+    public AcceptanceEvidence? Evidence { get; private set; }
+    public IReadOnlyList<StateTransition> TransitionHistory => _transitionHistory.AsReadOnly();
+
+    public bool IsTerminal => State is WorkItemState.Accepted or WorkItemState.Rejected;
+
+    public bool IsWaitingForHuman => State is WorkItemState.AwaitingSpecApproval
+        or WorkItemState.EscalatedToHuman
+        or WorkItemState.AwaitingAcceptance;
+
+    public bool CanRunAutonomousStep => State is WorkItemState.Implementing or WorkItemState.Verifying;
+
+    public static WorkItemContext Create(
+        string id,
+        string title,
+        int maxAttempts = DefaultMaxAttempts)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ArgumentException("Work item ID must not be empty.", nameof(id));
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            throw new ArgumentException("Work item title must not be empty.", nameof(title));
+        }
+
+        if (maxAttempts < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxAttempts), "MaxAttempts must be at least 1.");
+        }
+
+        return new WorkItemContext(
+            id: id.Trim(),
+            title: title.Trim(),
+            state: WorkItemState.Draft,
+            attemptCount: 0,
+            maxAttempts: maxAttempts,
+            specPath: null,
+            adrPath: null,
+            isSpecApproved: false,
+            lastFailureReason: null,
+            evidence: null,
+            transitionHistory: []);
+    }
+
+    public static WorkItemContext FromSnapshot(WorkItemSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (string.IsNullOrWhiteSpace(snapshot.Id))
+        {
+            throw new ArgumentException("Snapshot ID must not be empty.", nameof(snapshot));
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.Title))
+        {
+            throw new ArgumentException("Snapshot title must not be empty.", nameof(snapshot));
+        }
+
+        if (snapshot.MaxAttempts < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot MaxAttempts must be at least 1.");
+        }
+
+        if (snapshot.AttemptCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot AttemptCount must not be negative.");
+        }
+
+        return new WorkItemContext(
+            id: snapshot.Id,
+            title: snapshot.Title,
+            state: snapshot.State,
+            attemptCount: snapshot.AttemptCount,
+            maxAttempts: snapshot.MaxAttempts,
+            specPath: snapshot.SpecPath,
+            adrPath: snapshot.AdrPath,
+            isSpecApproved: snapshot.IsSpecApproved,
+            lastFailureReason: snapshot.LastFailureReason,
+            evidence: snapshot.Evidence,
+            transitionHistory: snapshot.TransitionHistory ?? []);
+    }
+
+    public WorkItemSnapshot ToSnapshot() => new(
+        Id,
+        Title,
+        State,
+        AttemptCount,
+        MaxAttempts,
+        SpecPath,
+        AdrPath,
+        IsSpecApproved,
+        LastFailureReason,
+        Evidence,
+        [.. _transitionHistory]);
+
+    public void SubmitForSpecApproval(
+        string specPath,
+        string adrPath,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Draft, WorkItemState.AwaitingSpecApproval);
+
+        if (string.IsNullOrWhiteSpace(specPath))
+        {
+            throw new ArgumentException("Spec path is required before submitting for approval.", nameof(specPath));
+        }
+
+        if (string.IsNullOrWhiteSpace(adrPath))
+        {
+            throw new ArgumentException("ADR path is required before submitting for approval.", nameof(adrPath));
+        }
+
+        SpecPath = specPath.Trim();
+        AdrPath = adrPath.Trim();
+        IsSpecApproved = false;
+
+        TransitionTo(
+            WorkItemState.AwaitingSpecApproval,
+            $"Submitted spec ({SpecPath}) and ADR ({AdrPath}) for HITL 1 approval.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RequestSpecRevision(
+        string reason,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.AwaitingSpecApproval, WorkItemState.Draft);
+        EnsureNonEmpty(reason, nameof(reason));
+
+        IsSpecApproved = false;
+        LastFailureReason = reason.Trim();
+
+        TransitionTo(WorkItemState.Draft, reason.Trim(), actor, occurredAtUtc);
+    }
+
+    public void ApproveSpec(
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.AwaitingSpecApproval, WorkItemState.Implementing);
+
+        if (string.IsNullOrWhiteSpace(SpecPath) || string.IsNullOrWhiteSpace(AdrPath))
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                "Cannot approve spec without both SpecPath and AdrPath defined.",
+                WorkItemState.Implementing);
+        }
+
+        IsSpecApproved = true;
+        LastFailureReason = null;
+
+        TransitionTo(
+            WorkItemState.Implementing,
+            "HITL 1 approved spec and ADR; starting autonomous implementation loop.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void BeginVerification(
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Implementing, WorkItemState.Verifying);
+
+        if (!IsSpecApproved)
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                "Cannot verify implementation without HITL 1 spec approval.",
+                WorkItemState.Verifying);
+        }
+
+        TransitionTo(
+            WorkItemState.Verifying,
+            $"Implementation step completed; running deterministic verification (attempt {AttemptCount + 1}/{MaxAttempts}).",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RecordVerificationSuccess(
+        AcceptanceEvidence evidence,
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Verifying, WorkItemState.AwaitingAcceptance);
+
+        if (evidence is null || !evidence.IsSufficientForAcceptance)
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                "Cannot transition to AwaitingAcceptance without complete verification evidence (build, tests, diff summary, and execution output).",
+                WorkItemState.AwaitingAcceptance);
+        }
+
+        Evidence = evidence;
+        LastFailureReason = null;
+
+        TransitionTo(
+            WorkItemState.AwaitingAcceptance,
+            "Deterministic verification passed with complete evidence; awaiting HITL 2 acceptance.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RecordVerificationFailure(
+        string failureReason,
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Verifying, WorkItemState.Implementing);
+        EnsureNonEmpty(failureReason, nameof(failureReason));
+
+        AttemptCount++;
+        LastFailureReason = failureReason.Trim();
+        Evidence = null;
+
+        if (AttemptCount >= MaxAttempts)
+        {
+            TransitionTo(
+                WorkItemState.EscalatedToHuman,
+                $"Reached MaxAttempts ({MaxAttempts}). Last failure: {LastFailureReason}",
+                actor,
+                occurredAtUtc);
+            return;
+        }
+
+        TransitionTo(
+            WorkItemState.Implementing,
+            $"Verification failed (attempt {AttemptCount}/{MaxAttempts}): {LastFailureReason}",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void ResumeFromEscalation(
+        string guidance,
+        bool returnToSpecApproval = false,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        var targetState = returnToSpecApproval
+            ? WorkItemState.AwaitingSpecApproval
+            : WorkItemState.Implementing;
+
+        EnsureState(WorkItemState.EscalatedToHuman, targetState);
+        EnsureNonEmpty(guidance, nameof(guidance));
+
+        AttemptCount = 0;
+        LastFailureReason = null;
+        Evidence = null;
+
+        if (returnToSpecApproval)
+        {
+            IsSpecApproved = false;
+        }
+
+        TransitionTo(targetState, $"Human resumed from escalation: {guidance.Trim()}", actor, occurredAtUtc);
+    }
+
+    public void Accept(
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);
+
+        if (Evidence is null || !Evidence.IsSufficientForAcceptance)
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                "Cannot accept work item without sufficient acceptance evidence.",
+                WorkItemState.Accepted);
+        }
+
+        TransitionTo(
+            WorkItemState.Accepted,
+            "HITL 2 accepted deliverable based on verified evidence.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RequestChanges(
+        string feedback,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Implementing);
+        EnsureNonEmpty(feedback, nameof(feedback));
+
+        AttemptCount = 0;
+        Evidence = null;
+        LastFailureReason = feedback.Trim();
+
+        TransitionTo(
+            WorkItemState.Implementing,
+            $"HITL 2 requested changes: {feedback.Trim()}",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void Reject(
+        string reason,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        if (State is not (WorkItemState.AwaitingSpecApproval
+            or WorkItemState.EscalatedToHuman
+            or WorkItemState.AwaitingAcceptance))
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                $"Cannot reject work item from state '{State}'. Rejection is only valid at human decision points.",
+                WorkItemState.Rejected);
+        }
+
+        EnsureNonEmpty(reason, nameof(reason));
+
+        LastFailureReason = reason.Trim();
+        TransitionTo(WorkItemState.Rejected, reason.Trim(), actor, occurredAtUtc);
+    }
+
+    private void EnsureState(WorkItemState expectedState, WorkItemState attemptedTarget)
+    {
+        if (State != expectedState)
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                $"Invalid state transition: expected '{expectedState}' to move to '{attemptedTarget}', but current state is '{State}'.",
+                attemptedTarget);
+        }
+    }
+
+    private static void EnsureNonEmpty(string value, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new ArgumentException("Value must not be empty.", paramName);
+        }
+    }
+
+    private void TransitionTo(
+        WorkItemState nextState,
+        string reason,
+        string actor,
+        DateTimeOffset? occurredAtUtc)
+    {
+        var previousState = State;
+        State = nextState;
+
+        _transitionHistory.Add(new StateTransition(
+            From: previousState,
+            To: nextState,
+            Reason: reason,
+            Actor: string.IsNullOrWhiteSpace(actor) ? "unknown" : actor.Trim(),
+            OccurredAtUtc: occurredAtUtc ?? DateTimeOffset.UtcNow));
+    }
+}
