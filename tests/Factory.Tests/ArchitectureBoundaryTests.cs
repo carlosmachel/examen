@@ -52,4 +52,43 @@ public sealed class ArchitectureBoundaryTests
         Assert.DoesNotContain("Factory.Infrastructure", agentRefs);
         Assert.DoesNotContain("Factory.Orchestrator", agentRefs);
     }
+
+    [Fact]
+    public void FactoryCore_SourceMustNotContainProcessFilesystemOrStackCommandCoupling()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var coreDir = Path.Combine(repoRoot, "src", "Factory.Core");
+        Assert.True(Directory.Exists(coreDir), $"Expected Factory.Core directory at '{coreDir}'.");
+
+        var sourceFiles = Directory.GetFiles(coreDir, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .ToArray();
+
+        Assert.NotEmpty(sourceFiles);
+
+        string[] forbiddenTokens =
+        [
+            "System.Diagnostics.Process",
+            "ProcessStartInfo",
+            "System.IO",
+            "File.Read",
+            "File.Write",
+            "Directory.Exists",
+            "Directory.CreateDirectory",
+            "dotnet",
+            "cargo",
+            "npm",
+            "pytest"
+        ];
+
+        foreach (var file in sourceFiles)
+        {
+            var content = File.ReadAllText(file);
+            foreach (var token in forbiddenTokens)
+            {
+                Assert.DoesNotContain(token, content, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
 }

@@ -1,6 +1,8 @@
+using Factory.Core.Ports;
+
 namespace Factory.Infrastructure.Security;
 
-public sealed class SafePathGuard
+public sealed class SafePathGuard : IWorkspacePathGuard
 {
     private readonly string _normalizedRoot;
     private readonly string _normalizedRootWithSeparator;

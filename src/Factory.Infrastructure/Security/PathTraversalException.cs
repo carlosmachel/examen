@@ -1,12 +1,11 @@
+using Factory.Core.Domain;
+
 namespace Factory.Infrastructure.Security;
 
-public sealed class PathTraversalException : UnauthorizedAccessException
+public sealed class PathTraversalException : WorkspacePathViolationException
 {
-    public string AttemptedPath { get; }
-
     public PathTraversalException(string attemptedPath, string message)
-        : base(message)
+        : base(attemptedPath, message)
     {
-        AttemptedPath = attemptedPath;
     }
 }

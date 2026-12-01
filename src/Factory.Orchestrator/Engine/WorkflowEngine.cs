@@ -32,14 +32,22 @@ public sealed class WorkflowEngine
 
             if (context.State == WorkItemState.Implementing)
             {
-                var agentResult = await _codingAgent.ExecuteAsync(context, cancellationToken);
+                var agentRequest = new AgentExecutionRequest(
+                    Context: context,
+                    AttemptNumber: context.AttemptCount + 1,
+                    PreviousFailureSummary: context.LastFailureReason);
+
+                var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 context.BeginVerification(actor: "orchestrator");
 
                 if (!agentResult.Succeeded)
                 {
-                    context.RecordVerificationFailure(
-                        agentResult.ErrorMessage ?? "Coding agent failed to produce changes.",
-                        actor: "orchestrator");
+                    var reason = !string.IsNullOrWhiteSpace(agentResult.ErrorMessage)
+                        ? agentResult.ErrorMessage
+                        : $"Coding agent stopped with '{agentResult.StopReason}': {agentResult.Summary}";
+
+                    context.RecordVerificationFailure(reason, actor: "orchestrator");
                 }
 
                 await _store.SaveAsync(context, cancellationToken);

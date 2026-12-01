@@ -2,12 +2,14 @@ using Factory.Core.Domain;
 
 namespace Factory.Core.Ports;
 
-public sealed record AgentWorkResult(
-    bool Succeeded,
-    string Summary,
-    string? ErrorMessage = null);
+public sealed record AgentExecutionRequest(
+    WorkItemContext Context,
+    int AttemptNumber,
+    string? PreviousFailureSummary = null);
 
 public interface ICodingAgent
 {
-    Task<AgentWorkResult> ExecuteAsync(WorkItemContext context, CancellationToken cancellationToken = default);
+    Task<AgentExecutionResult> ExecuteAsync(
+        AgentExecutionRequest request,
+        CancellationToken cancellationToken = default);
 }
