@@ -5,6 +5,7 @@ public sealed class WorkItemContext
     public const int DefaultMaxAttempts = 3;
 
     private readonly List<StateTransition> _transitionHistory;
+    private readonly List<VerificationTarget> _verificationTargets;
 
     private WorkItemContext(
         string id,
@@ -17,7 +18,8 @@ public sealed class WorkItemContext
         bool isSpecApproved,
         string? lastFailureReason,
         AcceptanceEvidence? evidence,
-        IEnumerable<StateTransition> transitionHistory)
+        IEnumerable<StateTransition> transitionHistory,
+        IEnumerable<VerificationTarget>? verificationTargets = null)
     {
         Id = id;
         Title = title;
@@ -30,6 +32,7 @@ public sealed class WorkItemContext
         LastFailureReason = lastFailureReason;
         Evidence = evidence;
         _transitionHistory = [.. transitionHistory];
+        _verificationTargets = verificationTargets is null ? [] : [.. verificationTargets];
     }
 
     public string Id { get; }
@@ -43,6 +46,7 @@ public sealed class WorkItemContext
     public string? LastFailureReason { get; private set; }
     public AcceptanceEvidence? Evidence { get; private set; }
     public IReadOnlyList<StateTransition> TransitionHistory => _transitionHistory.AsReadOnly();
+    public IReadOnlyList<VerificationTarget> VerificationTargets => _verificationTargets.AsReadOnly();
 
     public bool IsTerminal => State is WorkItemState.Accepted or WorkItemState.Rejected;
 
@@ -55,7 +59,8 @@ public sealed class WorkItemContext
     public static WorkItemContext Create(
         string id,
         string title,
-        int maxAttempts = DefaultMaxAttempts)
+        int maxAttempts = DefaultMaxAttempts,
+        IEnumerable<VerificationTarget>? verificationTargets = null)
     {
         if (string.IsNullOrWhiteSpace(id))
         {
@@ -83,7 +88,22 @@ public sealed class WorkItemContext
             isSpecApproved: false,
             lastFailureReason: null,
             evidence: null,
-            transitionHistory: []);
+            transitionHistory: [],
+            verificationTargets: verificationTargets);
+    }
+
+    public void ConfigureVerificationTargets(IEnumerable<VerificationTarget> targets)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+
+        var list = targets.ToList();
+        if (list.Any(static t => t is null || string.IsNullOrWhiteSpace(t.Stack) || string.IsNullOrWhiteSpace(t.WorkingDirectory)))
+        {
+            throw new ArgumentException("Each verification target must specify a non-empty Stack and WorkingDirectory.", nameof(targets));
+        }
+
+        _verificationTargets.Clear();
+        _verificationTargets.AddRange(list);
     }
 
     public static WorkItemContext FromSnapshot(WorkItemSnapshot snapshot)
@@ -121,7 +141,8 @@ public sealed class WorkItemContext
             isSpecApproved: snapshot.IsSpecApproved,
             lastFailureReason: snapshot.LastFailureReason,
             evidence: snapshot.Evidence,
-            transitionHistory: snapshot.TransitionHistory ?? []);
+            transitionHistory: snapshot.TransitionHistory ?? [],
+            verificationTargets: snapshot.VerificationTargets);
     }
 
     public WorkItemSnapshot ToSnapshot() => new(
@@ -135,7 +156,8 @@ public sealed class WorkItemContext
         IsSpecApproved,
         LastFailureReason,
         Evidence,
-        [.. _transitionHistory]);
+        [.. _transitionHistory],
+        _verificationTargets.Count > 0 ? [.. _verificationTargets] : null);
 
     public void SubmitForSpecApproval(
         string specPath,
@@ -232,11 +254,11 @@ public sealed class WorkItemContext
     {
         EnsureState(WorkItemState.Verifying, WorkItemState.AwaitingAcceptance);
 
-        if (evidence is null || !evidence.IsSufficientForAcceptance)
+        if (evidence is null || !evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(evidence))
         {
             throw new InvalidStateTransitionException(
                 State,
-                "Cannot transition to AwaitingAcceptance without complete verification evidence (build, tests, diff summary, and execution output).",
+                "Cannot transition to AwaitingAcceptance without complete verification evidence (build, tests, diff summary, execution output, and all configured targets).",
                 WorkItemState.AwaitingAcceptance);
         }
 
@@ -310,7 +332,7 @@ public sealed class WorkItemContext
     {
         EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);
 
-        if (Evidence is null || !Evidence.IsSufficientForAcceptance)
+        if (Evidence is null || !Evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(Evidence))
         {
             throw new InvalidStateTransitionException(
                 State,
@@ -363,6 +385,22 @@ public sealed class WorkItemContext
 
         LastFailureReason = reason.Trim();
         TransitionTo(WorkItemState.Rejected, reason.Trim(), actor, occurredAtUtc);
+    }
+
+    private bool HasRequiredTargetEvidence(AcceptanceEvidence evidence)
+    {
+        if (_verificationTargets.Count <= 1)
+        {
+            return true;
+        }
+
+        if (evidence.VerifiedTargets is null || evidence.VerifiedTargets.Count == 0)
+        {
+            return false;
+        }
+
+        var verifiedSet = new HashSet<string>(evidence.VerifiedTargets, StringComparer.OrdinalIgnoreCase);
+        return _verificationTargets.All(target => verifiedSet.Contains(target.DisplayLabel));
     }
 
     private void EnsureState(WorkItemState expectedState, WorkItemState attemptedTarget)

@@ -11,4 +11,5 @@ public sealed record WorkItemSnapshot(
     bool IsSpecApproved,
     string? LastFailureReason,
     AcceptanceEvidence? Evidence,
-    IReadOnlyList<StateTransition> TransitionHistory);
+    IReadOnlyList<StateTransition> TransitionHistory,
+    IReadOnlyList<VerificationTarget>? VerificationTargets = null);
