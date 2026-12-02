@@ -34,7 +34,7 @@ public sealed class WorkspaceAciToolkit
         _options = options ?? new NativeCodingAgentOptions();
     }
 
-    public IReadOnlyList<AIFunction> CreateTools() =>
+    public IReadOnlyList<AIFunction> CreateReadOnlyTools() =>
     [
         AIFunctionFactory.Create(
             ListFiles,
@@ -43,7 +43,12 @@ public sealed class WorkspaceAciToolkit
         AIFunctionFactory.Create(
             ReadFile,
             name: "read_file",
-            description: "Read a workspace text file with 1-based line numbers. Supports optional inclusive startLine and endLine range."),
+            description: "Read a workspace text file with 1-based line numbers. Supports optional inclusive startLine and endLine range.")
+    ];
+
+    public IReadOnlyList<AIFunction> CreateTools() =>
+    [
+        .. CreateReadOnlyTools(),
         AIFunctionFactory.Create(
             WriteFile,
             name: "write_file",

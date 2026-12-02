@@ -1,0 +1,489 @@
+using System.Text;
+using System.Text.Json;
+using Factory.Core.Domain;
+using Factory.Core.Ports;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+
+namespace Factory.Agents.Native;
+
+/// <summary>
+/// Strictly read-only grill agent built on Microsoft.Agents.AI (<see cref="ChatClientAgent"/>)
+/// and Microsoft.Extensions.AI (<see cref="IChatClient"/> + <see cref="FunctionInvokingChatClient"/>).
+/// Exposes only <c>list_files</c> and <c>read_file</c>; never modifies the workspace directly.
+/// </summary>
+public sealed class NativeGrillAgent : IGrillAgent
+{
+    private readonly IChatClient _chatClient;
+    private readonly IWorkspacePathGuard _pathGuard;
+    private readonly NativeGrillAgentOptions _options;
+
+    public NativeGrillAgent(
+        IChatClient chatClient,
+        IWorkspacePathGuard pathGuard,
+        NativeGrillAgentOptions? options = null)
+    {
+        _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
+        _pathGuard = pathGuard ?? throw new ArgumentNullException(nameof(pathGuard));
+        _options = options ?? new NativeGrillAgentOptions();
+    }
+
+    public async Task<GrillTurnResult> RunTurnAsync(
+        GrillSessionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new GrillTurnResult(
+                Status: GrillTurnStatus.Cancelled,
+                Questions: [],
+                Draft: null,
+                IterationsUsed: 0,
+                TokenUsage: null,
+                ErrorMessage: "Grill turn was cancelled before starting.");
+        }
+
+        var toolkitOptions = new NativeCodingAgentOptions(
+            maxIterationsPerRequest: _options.MaxIterationsPerRequest,
+            executionTimeout: _options.ExecutionTimeout,
+            maxListEntries: _options.MaxListEntries,
+            maxReadLines: _options.MaxReadLines,
+            maxReadBytes: _options.MaxReadBytes);
+
+        var toolkit = new WorkspaceAciToolkit(_pathGuard, toolkitOptions);
+        var readOnlyTools = toolkit.CreateReadOnlyTools();
+
+        var tracker = new GrillTrackingChatClient(_chatClient, _options.MaxIterationsPerRequest);
+        var functionInvokingClient = new FunctionInvokingChatClient(tracker)
+        {
+            MaximumIterationsPerRequest = _options.MaxIterationsPerRequest
+        };
+
+        var agent = new ChatClientAgent(
+            functionInvokingClient,
+            new ChatClientAgentOptions
+            {
+                Name = nameof(NativeGrillAgent),
+                Description = "Strictly read-only interactive grilling agent (HITL 1).",
+                ChatOptions = new ChatOptions
+                {
+                    Instructions = _options.SystemInstructions,
+                    Tools = [.. readOnlyTools]
+                }
+            });
+
+        var prompt = BuildPrompt(request);
+
+        using var timeoutCts = new CancellationTokenSource(_options.ExecutionTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+        try
+        {
+            var response = await agent.RunAsync(prompt, cancellationToken: linkedCts.Token).ConfigureAwait(false);
+            var tokenUsage = tracker.GetTokenUsage();
+
+            if (tracker.HitIterationLimit)
+            {
+                return new GrillTurnResult(
+                    Status: GrillTurnStatus.Failed,
+                    Questions: [],
+                    Draft: null,
+                    IterationsUsed: tracker.IterationsUsed,
+                    TokenUsage: tokenUsage,
+                    ErrorMessage: $"Grill agent reached MaximumIterationsPerRequest ({_options.MaxIterationsPerRequest}) without producing a structured response.");
+            }
+
+            return ParseStructuredResponse(
+                response.Text,
+                request,
+                tracker.IterationsUsed,
+                tokenUsage);
+        }
+        catch (OperationCanceledException)
+        {
+            var tokenUsage = tracker.GetTokenUsage();
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new GrillTurnResult(
+                    Status: GrillTurnStatus.Cancelled,
+                    Questions: [],
+                    Draft: null,
+                    IterationsUsed: tracker.IterationsUsed,
+                    TokenUsage: tokenUsage,
+                    ErrorMessage: "Grill turn was cancelled by caller.");
+            }
+
+            return new GrillTurnResult(
+                Status: GrillTurnStatus.TimedOut,
+                Questions: [],
+                Draft: null,
+                IterationsUsed: tracker.IterationsUsed,
+                TokenUsage: tokenUsage,
+                ErrorMessage: $"Grill agent timed out after {_options.ExecutionTimeout.TotalSeconds:0.##}s.");
+        }
+        catch (Exception ex)
+        {
+            return new GrillTurnResult(
+                Status: GrillTurnStatus.Failed,
+                Questions: [],
+                Draft: null,
+                IterationsUsed: tracker.IterationsUsed,
+                TokenUsage: tracker.GetTokenUsage(),
+                ErrorMessage: $"Grill agent failed unexpectedly: {ex.Message}");
+        }
+    }
+
+    private static string BuildPrompt(GrillSessionRequest request)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine($"Work Item ID: {request.WorkItemId}");
+        builder.AppendLine($"Title: {request.Title}");
+        builder.AppendLine($"Round: {request.RoundNumber}/{request.MaxRounds}");
+        builder.AppendLine($"ForceFinalize: {(request.ForceFinalize ? "true" : "false")}");
+        builder.AppendLine();
+        builder.AppendLine("Initial Idea:");
+        builder.AppendLine(request.InitialIdea.Trim());
+
+        if (request.History is { Count: > 0 })
+        {
+            builder.AppendLine();
+            builder.AppendLine("Previous Grilling Rounds:");
+            foreach (var exchange in request.History)
+            {
+                builder.AppendLine($"--- Round {exchange.RoundNumber} ---");
+                builder.AppendLine("Questions asked:");
+                for (var i = 0; i < exchange.Questions.Count; i++)
+                {
+                    builder.AppendLine($"{i + 1}. {exchange.Questions[i]}");
+                }
+
+                builder.AppendLine("Human answer:");
+                builder.AppendLine(exchange.HumanAnswer);
+            }
+        }
+
+        builder.AppendLine();
+        if (request.ForceFinalize)
+        {
+            builder.Append(
+                "Finalization is requested now. You MUST return JSON with status=\"ready_to_draft\" and complete \"spec_markdown\", \"adr_markdown\", and \"summary\".");
+        }
+        else
+        {
+            builder.Append(
+                "Inspect workspace files read-only if helpful, then return strictly a single JSON object with status=\"needs_more_info\" (and concise clarifying questions) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).");
+        }
+
+        return builder.ToString();
+    }
+
+    private static GrillTurnResult ParseStructuredResponse(
+        string? rawText,
+        GrillSessionRequest request,
+        int iterationsUsed,
+        AgentTokenUsage? tokenUsage)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent returned an empty response instead of the required JSON payload.");
+        }
+
+        var jsonPayload = ExtractJsonPayload(rawText);
+        if (string.IsNullOrWhiteSpace(jsonPayload))
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent response did not contain a valid JSON object.");
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(jsonPayload);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return CreateFailedResult(
+                    iterationsUsed,
+                    tokenUsage,
+                    "Grill agent JSON payload must be a JSON object.");
+            }
+
+            var root = document.RootElement;
+            var statusRaw = TryGetString(root, "status")?.Trim();
+            if (string.IsNullOrWhiteSpace(statusRaw))
+            {
+                return CreateFailedResult(
+                    iterationsUsed,
+                    tokenUsage,
+                    "Grill agent JSON payload is missing required field 'status'.");
+            }
+
+            if (string.Equals(statusRaw, "needs_more_info", StringComparison.OrdinalIgnoreCase))
+            {
+                if (request.ForceFinalize)
+                {
+                    return CreateFailedResult(
+                        iterationsUsed,
+                        tokenUsage,
+                        "Grill agent returned 'needs_more_info' even though ForceFinalize was requested.");
+                }
+
+                var questions = TryGetStringArray(root, "questions");
+                if (questions.Count == 0)
+                {
+                    return CreateFailedResult(
+                        iterationsUsed,
+                        tokenUsage,
+                        "Grill agent returned status 'needs_more_info' without any questions.");
+                }
+
+                return new GrillTurnResult(
+                    Status: GrillTurnStatus.NeedsMoreInfo,
+                    Questions: questions,
+                    Draft: null,
+                    IterationsUsed: iterationsUsed,
+                    TokenUsage: tokenUsage,
+                    ErrorMessage: null);
+            }
+
+            if (string.Equals(statusRaw, "ready_to_draft", StringComparison.OrdinalIgnoreCase))
+            {
+                var specMarkdown = TryGetString(root, "spec_markdown", "specMarkdown");
+                var adrMarkdown = TryGetString(root, "adr_markdown", "adrMarkdown");
+                var summary = TryGetString(root, "summary");
+
+                if (string.IsNullOrWhiteSpace(specMarkdown) || string.IsNullOrWhiteSpace(adrMarkdown))
+                {
+                    return CreateFailedResult(
+                        iterationsUsed,
+                        tokenUsage,
+                        "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown' or 'adr_markdown'.");
+                }
+
+                var effectiveSummary = string.IsNullOrWhiteSpace(summary)
+                    ? $"Drafted Spec and ADR for '{request.WorkItemId}' ({request.Title})."
+                    : summary.Trim();
+
+                return new GrillTurnResult(
+                    Status: GrillTurnStatus.ReadyToDraft,
+                    Questions: [],
+                    Draft: new GrillDraft(specMarkdown.Trim(), adrMarkdown.Trim(), effectiveSummary),
+                    IterationsUsed: iterationsUsed,
+                    TokenUsage: tokenUsage,
+                    ErrorMessage: null);
+            }
+
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                $"Grill agent returned unsupported status '{statusRaw}'. Expected 'needs_more_info' or 'ready_to_draft'.");
+        }
+        catch (JsonException ex)
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                $"Grill agent returned malformed JSON: {ex.Message}");
+        }
+    }
+
+    private static string? ExtractJsonPayload(string rawText)
+    {
+        var trimmed = rawText.Trim();
+
+        // Support fenced markdown blocks like ```json ... ``` or ``` ... ```
+        // Use LastIndexOf so internal fenced code blocks inside spec_markdown/adr_markdown don't truncate early.
+        var fenceStart = trimmed.IndexOf("```", StringComparison.Ordinal);
+        if (fenceStart >= 0)
+        {
+            var lineEnd = trimmed.IndexOf('\n', fenceStart + 3);
+            if (lineEnd > fenceStart)
+            {
+                var fenceEnd = trimmed.LastIndexOf("```", StringComparison.Ordinal);
+                if (fenceEnd > lineEnd)
+                {
+                    var fenced = trimmed[(lineEnd + 1)..fenceEnd].Trim();
+                    if (fenced.StartsWith('{') && fenced.EndsWith('}'))
+                    {
+                        return fenced;
+                    }
+                }
+            }
+        }
+
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+        {
+            return trimmed;
+        }
+
+        var firstBrace = trimmed.IndexOf('{');
+        var lastBrace = trimmed.LastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace)
+        {
+            return trimmed[firstBrace..(lastBrace + 1)];
+        }
+
+        return null;
+    }
+
+    private static string? TryGetString(JsonElement obj, params string[] names)
+    {
+        foreach (var property in obj.EnumerateObject())
+        {
+            foreach (var name in names)
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)
+                    && property.Value.ValueKind == JsonValueKind.String)
+                {
+                    return property.Value.GetString();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<string> TryGetStringArray(JsonElement obj, string name)
+    {
+        foreach (var property in obj.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Array)
+            {
+                var items = new List<string>();
+                foreach (var element in property.Value.EnumerateArray())
+                {
+                    if (element.ValueKind == JsonValueKind.String)
+                    {
+                        var text = element.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            items.Add(text);
+                        }
+                    }
+                }
+
+                return items;
+            }
+        }
+
+        return [];
+    }
+
+    private static GrillTurnResult CreateFailedResult(
+        int iterationsUsed,
+        AgentTokenUsage? tokenUsage,
+        string errorMessage) =>
+        new(
+            Status: GrillTurnStatus.Failed,
+            Questions: [],
+            Draft: null,
+            IterationsUsed: iterationsUsed,
+            TokenUsage: tokenUsage,
+            ErrorMessage: errorMessage);
+
+    private sealed class GrillTrackingChatClient : DelegatingChatClient
+    {
+        private readonly int _maxIterations;
+        private readonly Lock _sync = new();
+        private int _iterationsUsed;
+        private long _inputTokens;
+        private long _outputTokens;
+        private long _totalTokens;
+        private bool _hasTokenUsage;
+        private bool _previousTurnRequestedTools;
+        private bool _hitIterationLimit;
+
+        public GrillTrackingChatClient(IChatClient innerClient, int maxIterations)
+            : base(innerClient)
+        {
+            _maxIterations = maxIterations;
+        }
+
+        public int IterationsUsed
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _iterationsUsed;
+                }
+            }
+        }
+
+        public bool HitIterationLimit
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _hitIterationLimit;
+                }
+            }
+        }
+
+        public AgentTokenUsage? GetTokenUsage()
+        {
+            lock (_sync)
+            {
+                if (!_hasTokenUsage)
+                {
+                    return null;
+                }
+
+                return new AgentTokenUsage(_inputTokens, _outputTokens, _totalTokens);
+            }
+        }
+
+        public override async Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            lock (_sync)
+            {
+                var toolsStrippedAfterToolCall = _previousTurnRequestedTools
+                    && (options?.Tools is null || options.Tools.Count == 0);
+
+                if (toolsStrippedAfterToolCall || _iterationsUsed >= _maxIterations)
+                {
+                    _hitIterationLimit = true;
+                    return new ChatResponse(new ChatMessage(
+                        ChatRole.Assistant,
+                        "Stopped: maximum iterations per request reached."));
+                }
+
+                _iterationsUsed++;
+            }
+
+            var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+
+            var hasToolCalls = response.Messages.Any(message =>
+                message.Contents.OfType<FunctionCallContent>().Any());
+
+            lock (_sync)
+            {
+                _previousTurnRequestedTools = hasToolCalls;
+
+                if (response.Usage is { } usage)
+                {
+                    _hasTokenUsage = true;
+                    _inputTokens += usage.InputTokenCount ?? 0;
+                    _outputTokens += usage.OutputTokenCount ?? 0;
+                    _totalTokens += usage.TotalTokenCount
+                        ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0));
+                }
+            }
+
+            return response;
+        }
+    }
+}

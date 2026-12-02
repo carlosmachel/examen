@@ -1,3 +1,4 @@
+using System.Text;
 using Factory.Agents.Native;
 using Factory.Agents.Providers;
 using Factory.Agents.Stubs;
@@ -19,10 +20,13 @@ public static class CliExitCodes
     public const int PlaneOrPathViolation = 3;
     public const int ConfigurationError = 4;
     public const int DomainStateError = 5;
+    public const int Cancelled = 6;
 }
 
 public sealed class FactoryCliApp
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly Func<AzureOpenAiOptions, IChatClient> _chatClientFactory;
 
@@ -34,10 +38,18 @@ public sealed class FactoryCliApp
         _chatClientFactory = chatClientFactory ?? AzureOpenAiChatClientFactory.Create;
     }
 
+    public Task<int> RunAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken cancellationToken = default) =>
+        RunAsync(args, stdout, stderr, stdin: null, cancellationToken);
+
     public async Task<int> RunAsync(
         string[] args,
         TextWriter stdout,
         TextWriter stderr,
+        TextReader? stdin,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -55,6 +67,7 @@ public sealed class FactoryCliApp
 
             return command.Name switch
             {
+                "grill" => await ExecuteGrillAsync(command, stdout, stderr, stdin, cancellationToken).ConfigureAwait(false),
                 "init" => await ExecuteInitAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "approve-spec" => await ExecuteApproveSpecAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "run" => await ExecuteRunAsync(command, stdout, cancellationToken).ConfigureAwait(false),
@@ -86,7 +99,7 @@ public sealed class FactoryCliApp
             await stderr.WriteLineAsync($"[CONFIGURATION ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.ConfigurationError;
         }
-        catch (Exception ex) when (ex is InvalidStateTransitionException or KeyNotFoundException or ArgumentException or DuplicateWorkItemException)
+        catch (Exception ex) when (ex is InvalidStateTransitionException or KeyNotFoundException or ArgumentException or DuplicateWorkItemException or ArtifactAlreadyExistsException)
         {
             await stderr.WriteLineAsync($"[STATE ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.DomainStateError;
@@ -94,13 +107,277 @@ public sealed class FactoryCliApp
         catch (OperationCanceledException)
         {
             await stderr.WriteLineAsync("[CANCELLED] Operation cancelled.").ConfigureAwait(false);
-            return CliExitCodes.UnexpectedError;
+            return CliExitCodes.Cancelled;
         }
         catch (Exception ex)
         {
             await stderr.WriteLineAsync($"[ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.UnexpectedError;
         }
+    }
+
+    private async Task<int> ExecuteGrillAsync(
+        ParsedCommand command,
+        TextWriter stdout,
+        TextWriter stderr,
+        TextReader? stdin,
+        CancellationToken cancellationToken)
+    {
+        command.EnsureOnlyAllowed(
+            [
+                "workspace", "state-dir", "id", "title", "idea", "spec", "adr",
+                "target", "max-rounds", "max-attempts", "actor", "max-iterations", "timeout-seconds"
+            ],
+            ["force", "stub"]);
+
+        var workspace = command.GetRequiredOption("workspace");
+        var stateDir = command.GetRequiredOption("state-dir");
+        var id = command.GetRequiredOption("id");
+        var title = command.GetRequiredOption("title");
+        var idea = command.GetRequiredOption("idea");
+        var maxRounds = command.GetOptionalPositiveInt("max-rounds") ?? 5;
+        var maxAttempts = command.GetOptionalPositiveInt("max-attempts") ?? WorkItemContext.DefaultMaxAttempts;
+        var actor = command.GetOptionalOption("actor") ?? "human";
+        var maxIterations = command.GetOptionalPositiveInt("max-iterations");
+        var timeoutSeconds = command.GetOptionalPositiveInt("timeout-seconds");
+        var force = command.HasFlag("force");
+        var useStub = command.HasFlag("stub");
+
+        var planes = ControlDataPlaneGuard.ValidateAndResolve(workspace, stateDir);
+        if (!Directory.Exists(planes.WorkspaceRoot))
+        {
+            throw new CliUsageException($"Workspace directory does not exist: '{planes.WorkspaceRoot}'.");
+        }
+
+        var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
+        var safeSlug = SanitizeFileSlug(id);
+        var specRelPath = (command.GetOptionalOption("spec") ?? $"docs/specs/{safeSlug}.md").Trim();
+        var adrRelPath = (command.GetOptionalOption("adr") ?? $"docs/adr/{safeSlug}.md").Trim();
+
+        var specFullPath = workspaceGuard.ResolveWithinRoot(planes.WorkspaceRoot, workspaceGuard.ResolvePath(specRelPath));
+        var adrFullPath = workspaceGuard.ResolveWithinRoot(planes.WorkspaceRoot, workspaceGuard.ResolvePath(adrRelPath));
+
+        if (string.Equals(specFullPath, adrFullPath, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliUsageException("Options '--spec' and '--adr' must point to distinct files.");
+        }
+
+        var targets = ParseVerificationTargets(command.GetOptionValues("target"), workspaceGuard);
+        var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
+
+        if (await store.ExistsAsync(id, cancellationToken).ConfigureAwait(false))
+        {
+            throw new DuplicateWorkItemException($"Work item '{id}' already exists in '{planes.WorkItemsDirectory}'.");
+        }
+
+        EnsureArtifactsCanBeWritten(specFullPath, specRelPath, adrFullPath, adrRelPath, force);
+
+        IChatClient? ownedChatClient = null;
+        try
+        {
+            IGrillAgent grillAgent;
+            if (useStub)
+            {
+                grillAgent = new StubGrillAgent();
+            }
+            else
+            {
+                AzureOpenAiOptions azureOptions;
+                try
+                {
+                    azureOptions = AzureOpenAiOptions.FromEnvironment(_getEnvironmentVariable);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new AzureOpenAiConfigurationException(ex.Message, ex);
+                }
+
+                ownedChatClient = _chatClientFactory(azureOptions);
+                var grillOptions = new NativeGrillAgentOptions(
+                    maxIterationsPerRequest: maxIterations ?? 8,
+                    executionTimeout: timeoutSeconds.HasValue
+                        ? TimeSpan.FromSeconds(timeoutSeconds.Value)
+                        : null);
+
+                grillAgent = new NativeGrillAgent(ownedChatClient, workspaceGuard, grillOptions);
+            }
+
+            var inputReader = stdin ?? TextReader.Null;
+            var history = new List<GrillExchange>();
+            var forceFinalize = false;
+            GrillDraft? finalDraft = null;
+            var round = 1;
+
+            await stdout.WriteLineAsync($"Starting interactive grill session for '{id}' ({title}).").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Mode: {(useStub ? "stub" : "native-llm")} | MaxRounds: {maxRounds}").ConfigureAwait(false);
+
+            while (true)
+            {
+                var isFinalRound = round >= maxRounds;
+                var request = new GrillSessionRequest(
+                    WorkItemId: id,
+                    Title: title,
+                    InitialIdea: idea,
+                    History: history,
+                    RoundNumber: round,
+                    MaxRounds: maxRounds,
+                    ForceFinalize: forceFinalize || isFinalRound);
+
+                var turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
+
+                if (turn.Status == GrillTurnStatus.Cancelled)
+                {
+                    await stderr.WriteLineAsync($"[CANCELLED] {turn.ErrorMessage ?? "Grill session cancelled."}").ConfigureAwait(false);
+                    return CliExitCodes.Cancelled;
+                }
+
+                if (turn.Status is GrillTurnStatus.TimedOut or GrillTurnStatus.Failed)
+                {
+                    await stderr.WriteLineAsync($"[GRILL ERROR] ({turn.Status}) {turn.ErrorMessage ?? "Grill turn failed."}").ConfigureAwait(false);
+                    return CliExitCodes.UnexpectedError;
+                }
+
+                if (turn.Status == GrillTurnStatus.ReadyToDraft)
+                {
+                    if (turn.Draft is null)
+                    {
+                        await stderr.WriteLineAsync("[GRILL ERROR] Grill agent returned ReadyToDraft without draft content.").ConfigureAwait(false);
+                        return CliExitCodes.UnexpectedError;
+                    }
+
+                    finalDraft = turn.Draft;
+                    break;
+                }
+
+                if (request.ForceFinalize)
+                {
+                    await stderr.WriteLineAsync(
+                        $"[GRILL ERROR] Grill agent returned '{turn.Status}' on round {round}/{maxRounds} even though ForceFinalize was required.")
+                        .ConfigureAwait(false);
+                    return CliExitCodes.UnexpectedError;
+                }
+
+                await stdout.WriteLineAsync().ConfigureAwait(false);
+                await stdout.WriteLineAsync($"--- Grill Round {round}/{maxRounds} ---").ConfigureAwait(false);
+                for (var i = 0; i < turn.Questions.Count; i++)
+                {
+                    await stdout.WriteLineAsync($"  {i + 1}. {turn.Questions[i]}").ConfigureAwait(false);
+                }
+
+                await stdout.WriteLineAsync("Answer (or '/done' to finalize now, '/cancel' to abort):").ConfigureAwait(false);
+                var answer = await inputReader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+
+                if (answer is null || string.Equals(answer.Trim(), "/cancel", StringComparison.OrdinalIgnoreCase))
+                {
+                    await stdout.WriteLineAsync("Grill session cancelled. No files or state were written.").ConfigureAwait(false);
+                    return CliExitCodes.Cancelled;
+                }
+
+                var trimmedAnswer = answer.Trim();
+                if (string.Equals(trimmedAnswer, "/done", StringComparison.OrdinalIgnoreCase))
+                {
+                    forceFinalize = true;
+                    round++;
+                    continue;
+                }
+
+                var recordedAnswer = string.IsNullOrWhiteSpace(trimmedAnswer)
+                    ? "(no additional input)"
+                    : trimmedAnswer;
+
+                history.Add(new GrillExchange(round, turn.Questions, recordedAnswer));
+                round++;
+            }
+
+            // Re-validate overwrite guard right before writing artifacts to workspace.
+            EnsureArtifactsCanBeWritten(specFullPath, specRelPath, adrFullPath, adrRelPath, force);
+
+            WriteWorkspaceArtifact(workspaceGuard, specFullPath, finalDraft!.SpecMarkdown);
+            WriteWorkspaceArtifact(workspaceGuard, adrFullPath, finalDraft.AdrMarkdown);
+
+            var normalizedSpecRel = Path.GetRelativePath(planes.WorkspaceRoot, specFullPath).Replace('\\', '/');
+            var normalizedAdrRel = Path.GetRelativePath(planes.WorkspaceRoot, adrFullPath).Replace('\\', '/');
+
+            var item = WorkItemContext.Create(id, title, maxAttempts, targets);
+            item.SubmitForSpecApproval(normalizedSpecRel, normalizedAdrRel, actor);
+            await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+
+            await stdout.WriteLineAsync().ConfigureAwait(false);
+            await stdout.WriteLineAsync($"Grill completed for '{item.Id}' -> State: '{item.State}' (HITL 1).").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Summary:  {finalDraft.Summary}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Spec:     {specFullPath}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  ADR:      {adrFullPath}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  StateDir: {planes.WorkItemsDirectory}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"Next step: review Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+
+            return CliExitCodes.Success;
+        }
+        finally
+        {
+            ownedChatClient?.Dispose();
+        }
+    }
+
+    private static void EnsureArtifactsCanBeWritten(
+        string specFullPath,
+        string specRelPath,
+        string adrFullPath,
+        string adrRelPath,
+        bool force)
+    {
+        if (force)
+        {
+            return;
+        }
+
+        if (File.Exists(specFullPath))
+        {
+            throw new ArtifactAlreadyExistsException(
+                $"Spec file '{specRelPath}' already exists in workspace. Pass --force to overwrite or specify a different --spec path.");
+        }
+
+        if (File.Exists(adrFullPath))
+        {
+            throw new ArtifactAlreadyExistsException(
+                $"ADR file '{adrRelPath}' already exists in workspace. Pass --force to overwrite or specify a different --adr path.");
+        }
+    }
+
+    private static void WriteWorkspaceArtifact(SafePathGuard workspaceGuard, string fullPath, string markdown)
+    {
+        var parentDir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(parentDir))
+        {
+            _ = workspaceGuard.ResolveDirectory(parentDir);
+            Directory.CreateDirectory(parentDir);
+        }
+
+        var contentWithTrailingNewline = markdown.EndsWith('\n') ? markdown : markdown + Environment.NewLine;
+        File.WriteAllText(fullPath, contentWithTrailingNewline, Utf8NoBom);
+    }
+
+    private static string SanitizeFileSlug(string id)
+    {
+        var builder = new StringBuilder(id.Length);
+        foreach (var ch in id.Trim())
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')
+            {
+                builder.Append(char.ToLowerInvariant(ch));
+            }
+            else
+            {
+                builder.Append('-');
+            }
+        }
+
+        var slug = builder.ToString().Trim('-');
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            throw new CliUsageException($"Invalid work item ID '{id}': cannot derive safe file slug.");
+        }
+
+        return slug;
     }
 
     private async Task<int> ExecuteInitAsync(
@@ -464,6 +741,7 @@ public sealed class FactoryCliApp
         stdout.WriteLine("SoftwareFactory CLI (ADR-004 Composition Root)");
         stdout.WriteLine();
         stdout.WriteLine("Commands:");
+        stdout.WriteLine("  grill           --workspace <dir> --state-dir <dir> --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
         stdout.WriteLine("  init            --workspace <dir> --state-dir <dir> --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
         stdout.WriteLine("  approve-spec    --state-dir <dir> --id <id> [--actor <name>]");
         stdout.WriteLine("  run             --workspace <dir> --state-dir <dir> --id <id> [--stub] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
@@ -473,7 +751,7 @@ public sealed class FactoryCliApp
         stdout.WriteLine("  resume          --state-dir <dir> --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
         stdout.WriteLine("  reject          --state-dir <dir> --id <id> --reason <msg> [--actor <name>]");
         stdout.WriteLine();
-        stdout.WriteLine("Environment variables (required for 'run' without --stub):");
+        stdout.WriteLine("Environment variables (required for 'grill' and 'run' without --stub):");
         stdout.WriteLine($"  {AzureOpenAiOptions.EndpointEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.DeploymentNameEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.ApiKeyEnvVar} (optional; defaults to DefaultAzureCredential)");
@@ -490,6 +768,14 @@ public sealed class FactoryCliApp
     private sealed class DuplicateWorkItemException : InvalidOperationException
     {
         public DuplicateWorkItemException(string message)
+            : base(message)
+        {
+        }
+    }
+
+    private sealed class ArtifactAlreadyExistsException : InvalidOperationException
+    {
+        public ArtifactAlreadyExistsException(string message)
             : base(message)
         {
         }

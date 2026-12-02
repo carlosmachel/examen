@@ -107,6 +107,7 @@ public static class CliArgumentParser
     {
         "stub",
         "return-to-spec",
+        "force",
         "help"
     };
 
