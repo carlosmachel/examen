@@ -1,0 +1,483 @@
+using Factory.Agents.Providers;
+using Factory.Cli;
+using Factory.Core.Domain;
+using Factory.Infrastructure.Persistence;
+using Microsoft.Extensions.AI;
+
+namespace Factory.Tests;
+
+public sealed class FactoryCliTests : IDisposable
+{
+    private readonly string _tempRoot;
+    private readonly string _workspaceRoot;
+    private readonly string _stateDir;
+
+    public FactoryCliTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"software-factory-cli-tests-{Guid.NewGuid():N}");
+        _workspaceRoot = Path.Combine(_tempRoot, "repo-target");
+        _stateDir = Path.Combine(_tempRoot, "factory-state");
+
+        Directory.CreateDirectory(_workspaceRoot);
+        Directory.CreateDirectory(_stateDir);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempRoot))
+        {
+            try
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Cli_RejectsStateDirEqualOrInsideWorkspace_AndWorkspaceInsideStateDir()
+    {
+        var app = new FactoryCliApp();
+
+        // 1. Same directory
+        var (codeEqual, _, errEqual) = await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _workspaceRoot,
+            "--id", "WI-BAD-1", "--title", "Same dir", "--spec", "docs/spec.md", "--adr", "docs/adr.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, codeEqual);
+        Assert.Contains("Control Plane", errEqual);
+
+        // 2. State dir inside workspace
+        var stateInsideWorkspace = Path.Combine(_workspaceRoot, ".factory-state");
+        var (codeInside, _, errInside) = await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", stateInsideWorkspace,
+            "--id", "WI-BAD-2", "--title", "State inside workspace", "--spec", "docs/spec.md", "--adr", "docs/adr.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, codeInside);
+        Assert.Contains("must not be inside Data Plane", errInside);
+
+        // 3. Workspace inside state dir
+        var workspaceInsideState = Path.Combine(_stateDir, "nested-repo");
+        Directory.CreateDirectory(workspaceInsideState);
+        var (codeParent, _, errParent) = await InvokeAsync(
+            app,
+            "init", "--workspace", workspaceInsideState, "--state-dir", _stateDir,
+            "--id", "WI-BAD-3", "--title", "Workspace inside state", "--spec", "docs/spec.md", "--adr", "docs/adr.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, codeParent);
+        Assert.Contains("must not be inside Control Plane", errParent);
+    }
+
+    [Fact]
+    public void ControlDataPlaneGuard_AllowsSiblingPrefixDirectories()
+    {
+        var siblingState = Path.Combine(_tempRoot, "repo-target-state");
+        var resolved = ControlDataPlaneGuard.ValidateAndResolve(_workspaceRoot, siblingState);
+
+        Assert.Equal(Path.GetFullPath(_workspaceRoot), resolved.WorkspaceRoot);
+        Assert.Equal(Path.GetFullPath(siblingState), resolved.StateRoot);
+        Assert.Equal(Path.Combine(resolved.StateRoot, "work-items"), resolved.WorkItemsDirectory);
+        Assert.Equal(Path.Combine(resolved.StateRoot, "logs"), resolved.LogsDirectory);
+    }
+
+    [Fact]
+    public async Task Cli_EndToEndFlow_WithStub_PersistsStateAndLogsInStateDir_AndLeavesWorkspaceClean()
+    {
+        CreateMinimalDotNetTestProject(_workspaceRoot);
+        var app = new FactoryCliApp();
+
+        // init (HITL 1)
+        var (initCode, initOut, initErr) = await InvokeAsync(
+            app,
+            "init",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-01",
+            "--title", "Sample target check",
+            "--spec", "docs/spec.md",
+            "--adr", "docs/adr/001.md",
+            "--target", "dotnet:.:app");
+
+        Assert.Equal(CliExitCodes.Success, initCode);
+        Assert.Equal(string.Empty, initErr);
+        Assert.Contains("AwaitingSpecApproval", initOut);
+
+        // approve-spec
+        var (approveCode, approveOut, approveErr) = await InvokeAsync(
+            app,
+            "approve-spec",
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-01",
+            "--actor", "carlos");
+
+        Assert.Equal(CliExitCodes.Success, approveCode);
+        Assert.Equal(string.Empty, approveErr);
+        Assert.Contains("Implementing", approveOut);
+
+        // run --stub (real dotnet build + dotnet test via ProcessBuildVerifier)
+        var (runCode, runOut, runErr) = await InvokeAsync(
+            app,
+            "run",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-01",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Success, runCode);
+        Assert.Equal(string.Empty, runErr);
+        Assert.Contains("State:    AwaitingAcceptance", runOut);
+        Assert.Contains("Build=True, Tests=True", runOut);
+
+        // status
+        var (statusCode, statusOut, statusErr) = await InvokeAsync(
+            app,
+            "status",
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-01");
+
+        Assert.Equal(CliExitCodes.Success, statusCode);
+        Assert.Equal(string.Empty, statusErr);
+        Assert.Contains("State:    AwaitingAcceptance", statusOut);
+        Assert.Contains("AcceptanceEvidence", statusOut);
+        Assert.Contains(Path.Combine(_stateDir, "logs"), statusOut);
+
+        // accept (HITL 2)
+        var (acceptCode, acceptOut, acceptErr) = await InvokeAsync(
+            app,
+            "accept",
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-01",
+            "--actor", "carlos");
+
+        Assert.Equal(CliExitCodes.Success, acceptCode);
+        Assert.Equal(string.Empty, acceptErr);
+        Assert.Contains("Final state: 'Accepted'", acceptOut);
+
+        // Verify Control Plane files exist in --state-dir
+        var stateFile = Path.Combine(_stateDir, "work-items", "WI-CLI-01.json");
+        Assert.True(File.Exists(stateFile));
+
+        var logFiles = Directory.GetFiles(Path.Combine(_stateDir, "logs"), "*.log");
+        Assert.True(logFiles.Length >= 2, $"Expected build and test log files in state-dir/logs, found {logFiles.Length}.");
+
+        // Verify Data Plane (--workspace) has zero factory state or log artifacts
+        Assert.False(Directory.Exists(Path.Combine(_workspaceRoot, ".factory")));
+        Assert.Empty(Directory.GetFiles(_workspaceRoot, "*.log", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(_workspaceRoot, "WI-CLI-01.json", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Cli_Run_WithFakeChatClient_WiresNativeLlmCodingAgent_AndFixesWorkspaceCode()
+    {
+        CreateBrokenDotNetBuildProject(_workspaceRoot);
+
+        AzureOpenAiOptions? capturedOptions = null;
+        var env = new Dictionary<string, string?>
+        {
+            [AzureOpenAiOptions.EndpointEnvVar] = "https://example.openai.azure.com/",
+            [AzureOpenAiOptions.DeploymentNameEnvVar] = "gpt-5-mini",
+            [AzureOpenAiOptions.ApiKeyEnvVar] = "fake-test-key"
+        };
+
+        var fakeClient = new ScriptedFakeChatClient(
+        [
+            (_, _, _) =>
+            {
+                var editCall = new FunctionCallContent(
+                    "fix-compile-error",
+                    "edit_file",
+                    new Dictionary<string, object?>
+                    {
+                        ["relativePath"] = "Broken.cs",
+                        ["oldText"] = "    public int Value => MissingSymbol;",
+                        ["newText"] = "    public int Value => 42;"
+                    });
+
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [editCall])));
+            },
+            (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Fixed compile error in Broken.cs.")))
+        ]);
+
+        var app = new FactoryCliApp(
+            getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
+            chatClientFactory: options =>
+            {
+                capturedOptions = options;
+                return fakeClient;
+            });
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-CLI-LLM", "--title", "Fix Broken.cs", "--spec", "spec.md", "--adr", "adr.md",
+            "--target", "dotnet:.")).ExitCode);
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "approve-spec", "--state-dir", _stateDir, "--id", "WI-CLI-LLM")).ExitCode);
+
+        var (runCode, runOut, runErr) = await InvokeAsync(
+            app,
+            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-CLI-LLM");
+
+        Assert.Equal(CliExitCodes.Success, runCode);
+        Assert.Equal(string.Empty, runErr);
+        Assert.Contains("Mode:     native-llm", runOut);
+        Assert.Contains("State:    AwaitingAcceptance", runOut);
+
+        Assert.NotNull(capturedOptions);
+        Assert.Equal("https://example.openai.azure.com/", capturedOptions.Endpoint);
+        Assert.Equal("gpt-5-mini", capturedOptions.DeploymentName);
+        Assert.Equal("fake-test-key", capturedOptions.ApiKey);
+
+        var fixedCode = await File.ReadAllTextAsync(Path.Combine(_workspaceRoot, "Broken.cs"));
+        Assert.Contains("=> 42;", fixedCode);
+    }
+
+    [Fact]
+    public async Task Cli_Run_WithoutStubAndMissingAzureEnvVars_ReturnsConfigurationError()
+    {
+        var app = new FactoryCliApp(getEnvironmentVariable: _ => null);
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-NO-ENV", "--title", "Missing env", "--spec", "spec.md", "--adr", "adr.md")).ExitCode);
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "approve-spec", "--state-dir", _stateDir, "--id", "WI-NO-ENV")).ExitCode);
+
+        var (runCode, _, runErr) = await InvokeAsync(
+            app,
+            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-NO-ENV");
+
+        Assert.Equal(CliExitCodes.ConfigurationError, runCode);
+        Assert.Contains(AzureOpenAiOptions.EndpointEnvVar, runErr);
+        Assert.Contains(AzureOpenAiOptions.DeploymentNameEnvVar, runErr);
+        Assert.Contains("--stub", runErr);
+    }
+
+    [Fact]
+    public async Task Cli_RequestChanges_Resume_Reject_AndInvalidTransition_WorkDeterministically()
+    {
+        var app = new FactoryCliApp();
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+
+        // 1. request-changes from AwaitingAcceptance
+        var itemForChanges = WorkItemContext.Create("WI-CHANGES", "Request changes test");
+        itemForChanges.SubmitForSpecApproval("spec.md", "adr.md");
+        itemForChanges.ApproveSpec();
+        itemForChanges.BeginVerification();
+        itemForChanges.RecordVerificationSuccess(new AcceptanceEvidence(
+            BuildSucceeded: true,
+            TestsSucceeded: true,
+            DiffSummary: "1 file changed",
+            ExecutionOutput: "OK",
+            CollectedAtUtc: DateTimeOffset.UtcNow));
+        await store.SaveAsync(itemForChanges);
+
+        var (changesCode, changesOut, _) = await InvokeAsync(
+            app,
+            "request-changes", "--state-dir", _stateDir, "--id", "WI-CHANGES", "--feedback", "Add edge case test");
+
+        Assert.Equal(CliExitCodes.Success, changesCode);
+        Assert.Contains("Implementing", changesOut);
+        var reloadedChanges = await store.LoadAsync("WI-CHANGES");
+        Assert.Equal(WorkItemState.Implementing, reloadedChanges?.State);
+        Assert.Equal("Add edge case test", reloadedChanges?.LastFailureReason);
+
+        // 2. resume from EscalatedToHuman (with --return-to-spec)
+        var escalatedItem = WorkItemContext.Create("WI-ESC", "Escalated test", maxAttempts: 1);
+        escalatedItem.SubmitForSpecApproval("spec.md", "adr.md");
+        escalatedItem.ApproveSpec();
+        escalatedItem.BeginVerification();
+        escalatedItem.RecordVerificationFailure("Build failed");
+        await store.SaveAsync(escalatedItem);
+
+        var (resumeCode, resumeOut, _) = await InvokeAsync(
+            app,
+            "resume", "--state-dir", _stateDir, "--id", "WI-ESC", "--guidance", "Revise spec contract", "--return-to-spec");
+
+        Assert.Equal(CliExitCodes.Success, resumeCode);
+        Assert.Contains("AwaitingSpecApproval", resumeOut);
+
+        // 3. reject + invalid transition after reject
+        var (rejectCode, rejectOut, _) = await InvokeAsync(
+            app,
+            "reject", "--state-dir", _stateDir, "--id", "WI-ESC", "--reason", "Superseded");
+
+        Assert.Equal(CliExitCodes.Success, rejectCode);
+        Assert.Contains("Final state: 'Rejected'", rejectOut);
+
+        var (invalidCode, _, invalidErr) = await InvokeAsync(
+            app,
+            "approve-spec", "--state-dir", _stateDir, "--id", "WI-ESC");
+
+        Assert.Equal(CliExitCodes.DomainStateError, invalidCode);
+        Assert.Contains("[STATE ERROR]", invalidErr);
+    }
+
+    [Fact]
+    public void AzureOpenAiOptions_FromEnvironment_ValidatesEndpointAndOptionalApiKey()
+    {
+        var withDefaultCred = AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-4.1",
+            _ => null
+        });
+
+        Assert.Equal("https://my-resource.openai.azure.com/", withDefaultCred.Endpoint);
+        Assert.Equal("gpt-4.1", withDefaultCred.DeploymentName);
+        Assert.Null(withDefaultCred.ApiKey);
+
+        Assert.Throws<InvalidOperationException>(() => AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "not-a-uri",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-4.1",
+            _ => null
+        }));
+    }
+
+    [Fact]
+    public async Task Cli_Init_DuplicateWorkItemId_ReturnsDomainStateError()
+    {
+        var app = new FactoryCliApp();
+
+        var first = await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-DUP-01", "--title", "First init", "--spec", "spec.md", "--adr", "adr.md");
+
+        Assert.Equal(CliExitCodes.Success, first.ExitCode);
+
+        var second = await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-DUP-01", "--title", "Second init", "--spec", "spec.md", "--adr", "adr.md");
+
+        Assert.Equal(CliExitCodes.DomainStateError, second.ExitCode);
+        Assert.Contains("[STATE ERROR]", second.Stderr);
+        Assert.Contains("already exists", second.Stderr);
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(
+        FactoryCliApp app,
+        params string[] args)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exitCode = await app.RunAsync(args, stdout, stderr);
+        return (exitCode, stdout.ToString(), stderr.ToString());
+    }
+
+    private static void CreateMinimalDotNetTestProject(string projectDir)
+    {
+        Directory.CreateDirectory(projectDir);
+
+        const string csproj = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsPackable>false</IsPackable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                <PackageReference Include="xunit" Version="2.9.3" />
+                <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+              </ItemGroup>
+              <ItemGroup>
+                <Using Include="Xunit" />
+              </ItemGroup>
+            </Project>
+            """;
+
+        const string testCode = """
+            namespace CliSampleTarget.Tests;
+
+            public sealed class SmokeTests
+            {
+                [Fact]
+                public void Passes() => Assert.True(true);
+            }
+            """;
+
+        File.WriteAllText(Path.Combine(projectDir, "CliSampleTarget.Tests.csproj"), csproj);
+        File.WriteAllText(Path.Combine(projectDir, "SmokeTests.cs"), testCode);
+    }
+
+    private static void CreateBrokenDotNetBuildProject(string projectDir)
+    {
+        Directory.CreateDirectory(projectDir);
+
+        const string csproj = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+            </Project>
+            """;
+
+        const string brokenCode = """
+            namespace BrokenCliTarget;
+
+            public sealed class Broken
+            {
+                public int Value => MissingSymbol;
+            }
+            """;
+
+        File.WriteAllText(Path.Combine(projectDir, "BrokenCliTarget.csproj"), csproj);
+        File.WriteAllText(Path.Combine(projectDir, "Broken.cs"), brokenCode);
+    }
+
+    private sealed class ScriptedFakeChatClient : IChatClient
+    {
+        private readonly Queue<Func<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>>> _handlers;
+
+        public ScriptedFakeChatClient(
+            IEnumerable<Func<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>>> handlers)
+        {
+            _handlers = new Queue<Func<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>>>(handlers);
+        }
+
+        public ChatClientMetadata Metadata { get; } = new("CliScriptedFakeChatClient");
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_handlers.Count > 0)
+            {
+                return _handlers.Dequeue()(messages, options, cancellationToken);
+            }
+
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Done.")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose()
+        {
+        }
+    }
+}

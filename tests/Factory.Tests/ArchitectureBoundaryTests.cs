@@ -1,6 +1,8 @@
 using Factory.Agents.Stubs;
+using Factory.Cli;
 using Factory.Core.Domain;
 using Factory.Infrastructure.Security;
+using Factory.Orchestrator.Engine;
 
 namespace Factory.Tests;
 
@@ -89,6 +91,44 @@ public sealed class ArchitectureBoundaryTests
             {
                 Assert.DoesNotContain(token, content, StringComparison.OrdinalIgnoreCase);
             }
+        }
+    }
+
+    [Fact]
+    public void InternalProjects_MustNotReferenceFactoryCli_AndCliMustNotReferenceLlmProviderSdksDirectly()
+    {
+        var internalAssemblies = new[]
+        {
+            typeof(WorkItemContext).Assembly,
+            typeof(SafePathGuard).Assembly,
+            typeof(StubCodingAgent).Assembly,
+            typeof(WorkflowEngine).Assembly
+        };
+
+        foreach (var assembly in internalAssemblies)
+        {
+            var refs = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+            Assert.DoesNotContain("Factory.Cli", refs);
+        }
+
+        var cliRefs = typeof(FactoryCliApp).Assembly
+            .GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .ToArray();
+
+        string[] forbiddenCliProviderSdks =
+        [
+            "Azure.AI.OpenAI",
+            "Azure.Identity",
+            "Microsoft.Extensions.AI.OpenAI",
+            "OpenAI"
+        ];
+
+        foreach (var forbidden in forbiddenCliProviderSdks)
+        {
+            Assert.DoesNotContain(
+                cliRefs,
+                name => name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
         }
     }
 }

@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\Factory.Infrastructure\Factory.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Factory.Agents\Factory.Agents.csproj" />
     <ProjectReference Include="..\..\src\Factory.Orchestrator\Factory.Orchestrator.csproj" />
+    <ProjectReference Include="..\..\src\Factory.Cli\Factory.Cli.csproj" />
   </ItemGroup>
 
 </Project>
