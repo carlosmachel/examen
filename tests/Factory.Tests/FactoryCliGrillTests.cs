@@ -59,7 +59,7 @@ public sealed class FactoryCliGrillTests : IDisposable
 
         Assert.Equal(CliExitCodes.Success, grillCode);
         Assert.Equal(string.Empty, grillErr);
-        Assert.Contains("Grill Round 1/5", grillOut);
+        Assert.Contains("Grill Round 1/8", grillOut);
         Assert.Contains("AwaitingSpecApproval", grillOut);
         Assert.Contains("approve-spec", grillOut);
 
@@ -359,6 +359,237 @@ public sealed class FactoryCliGrillTests : IDisposable
             "--stub");
         Assert.Equal(CliExitCodes.DomainStateError, duplicate.ExitCode);
         Assert.Contains("already exists", duplicate.Stderr);
+    }
+
+    [Fact]
+    public async Task ReviseSpec_WithStub_TransitionsThroughDraftBackToAwaitingSpecApproval_AndUpdatesFilesAtomically()
+    {
+        var app = new FactoryCliApp();
+
+        var grill = await InvokeAsync(
+            app,
+            stdinText: "Initial scope.\n",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-01",
+            "--title", "Repo2Mermaid Revision",
+            "--idea", "Gerar grafo Mermaid de projetos .NET.",
+            "--actor", "carlos",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Success, grill.ExitCode);
+
+        var (revCode, revOut, revErr) = await InvokeAsync(
+            app,
+            stdinText: "Usar XDocument para ler .slnx XML.\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-01",
+            "--feedback", "O arquivo .slnx e XML, nao .sln texto.",
+            "--actor", "carlos",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Success, revCode);
+        Assert.Equal(string.Empty, revErr);
+        Assert.Contains("Spec revision completed", revOut);
+        Assert.Contains("AwaitingSpecApproval", revOut);
+
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "wi-rev-01.md");
+        var adrPath = Path.Combine(_workspaceRoot, "docs", "adr", "wi-rev-01.md");
+        var updatedSpec = await File.ReadAllTextAsync(specPath);
+        var updatedAdr = await File.ReadAllTextAsync(adrPath);
+
+        Assert.Contains("O arquivo .slnx e XML, nao .sln texto.", updatedSpec);
+        Assert.Contains("Usar XDocument para ler .slnx XML.", updatedSpec);
+        Assert.Contains("O arquivo .slnx e XML, nao .sln texto.", updatedAdr);
+        Assert.Empty(Directory.GetFiles(_workspaceRoot, "*.tmp", SearchOption.AllDirectories));
+
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        var loaded = await store.LoadAsync("WI-REV-01");
+        Assert.NotNull(loaded);
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, loaded.State);
+
+        var transitions = loaded.TransitionHistory.Select(t => (t.From, t.To)).ToArray();
+        Assert.Equal(
+            [
+                (WorkItemState.Draft, WorkItemState.AwaitingSpecApproval),
+                (WorkItemState.AwaitingSpecApproval, WorkItemState.Draft),
+                (WorkItemState.Draft, WorkItemState.AwaitingSpecApproval)
+            ],
+            transitions);
+    }
+
+    [Fact]
+    public async Task ReviseSpec_Cancel_PreservesOriginalWorkspaceFilesAndState()
+    {
+        var app = new FactoryCliApp();
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-CANCEL",
+            "--title", "Cancel Revision",
+            "--idea", "Original idea.",
+            "--stub")).ExitCode);
+
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "wi-rev-cancel.md");
+        var adrPath = Path.Combine(_workspaceRoot, "docs", "adr", "wi-rev-cancel.md");
+        var originalSpec = await File.ReadAllTextAsync(specPath);
+        var originalAdr = await File.ReadAllTextAsync(adrPath);
+
+        var (code, stdout, _) = await InvokeAsync(
+            app,
+            stdinText: "/cancel\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-CANCEL",
+            "--feedback", "Should be cancelled",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Cancelled, code);
+        Assert.Contains("cancelled", stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalSpec, await File.ReadAllTextAsync(specPath));
+        Assert.Equal(originalAdr, await File.ReadAllTextAsync(adrPath));
+
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        var loaded = await store.LoadAsync("WI-REV-CANCEL");
+        Assert.NotNull(loaded);
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, loaded.State);
+        Assert.Single(loaded.TransitionHistory);
+    }
+
+    [Fact]
+    public async Task ReviseSpec_RejectsInvalidState_ControlDataPlaneOverlap_AndPathTraversalSpecPath()
+    {
+        var app = new FactoryCliApp();
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-STATE",
+            "--title", "State Check",
+            "--idea", "Idea",
+            "--stub")).ExitCode);
+
+        // 1. Control/Data Plane overlap rejected
+        var overlap = await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", Path.Combine(_workspaceRoot, ".state"),
+            "--id", "WI-REV-STATE",
+            "--feedback", "Feedback",
+            "--stub");
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, overlap.ExitCode);
+
+        // 2. Non-AwaitingSpecApproval state rejected with DomainStateError
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app, null, "approve-spec", "--state-dir", _stateDir, "--id", "WI-REV-STATE")).ExitCode);
+
+        var wrongState = await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-STATE",
+            "--feedback", "Too late",
+            "--stub");
+        Assert.Equal(CliExitCodes.DomainStateError, wrongState.ExitCode);
+        Assert.Contains("AwaitingSpecApproval", wrongState.Stderr);
+
+        // 3. Traversal SpecPath in persisted state blocked by SafePathGuard
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        var tampered = WorkItemContext.Create("WI-REV-TRAVERSAL", "Tampered spec path");
+        tampered.SubmitForSpecApproval("../escape.md", "docs/adr/ok.md");
+        await store.SaveAsync(tampered);
+
+        var traversal = await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-TRAVERSAL",
+            "--feedback", "Fix",
+            "--stub");
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, traversal.ExitCode);
+    }
+
+    [Fact]
+    public async Task CliProgressIndicator_WritesPeriodicallyToStderr_AndStopsCleanlyAfterDispose()
+    {
+        using var stderr = new StringWriter();
+
+        await using (CliProgressIndicator.Start(stderr, "Waiting for model...", TimeSpan.FromMilliseconds(35)))
+        {
+            await Task.Delay(140);
+        }
+
+        var snapshotAfterDispose = stderr.ToString();
+        Assert.Contains("[progress] Waiting for model...", snapshotAfterDispose);
+
+        await Task.Delay(120);
+        Assert.Equal(snapshotAfterDispose, stderr.ToString());
+    }
+
+    [Fact]
+    public async Task Cli_GrillWithDelayedFakeChatClient_EmitsProgressToStderrOnly()
+    {
+        var env = new Dictionary<string, string?>
+        {
+            [AzureOpenAiOptions.EndpointEnvVar] = "https://foundry.openai.azure.com/",
+            [AzureOpenAiOptions.DeploymentNameEnvVar] = "gpt-5-mini",
+            [AzureOpenAiOptions.ApiKeyEnvVar] = "fake-key"
+        };
+
+        var delayedClient = new ScriptedFakeChatClient(
+        [
+            async (_, _, ct) =>
+            {
+                await Task.Delay(130, ct);
+                return new ChatResponse(new ChatMessage(
+                    ChatRole.Assistant,
+                    """
+                    {
+                      "status": "ready_to_draft",
+                      "questions": [],
+                      "spec_markdown": "# Spec: Progress\n\nOK.",
+                      "adr_markdown": "# ADR: Progress\n\nOK.",
+                      "summary": "Done."
+                    }
+                    """));
+            }
+        ]);
+
+        var app = new FactoryCliApp(
+            getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
+            chatClientFactory: _ => delayedClient,
+            progressInterval: TimeSpan.FromMilliseconds(35));
+
+        var (code, stdout, stderr) = await InvokeAsync(
+            app,
+            stdinText: "",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-PROGRESS",
+            "--title", "Progress UX",
+            "--idea", "Verify stderr progress heartbeat.");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Contains("[progress] Waiting for model...", stderr);
+        Assert.DoesNotContain("[progress]", stdout);
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(

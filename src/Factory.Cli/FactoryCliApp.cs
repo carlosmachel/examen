@@ -25,17 +25,29 @@ public static class CliExitCodes
 
 public sealed class FactoryCliApp
 {
+    public const int DefaultMaxGrillRounds = 8;
+    public static readonly TimeSpan DefaultProgressInterval = TimeSpan.FromSeconds(3);
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly Func<AzureOpenAiOptions, IChatClient> _chatClientFactory;
+    private readonly TimeSpan _progressInterval;
 
     public FactoryCliApp(
         Func<string, string?>? getEnvironmentVariable = null,
-        Func<AzureOpenAiOptions, IChatClient>? chatClientFactory = null)
+        Func<AzureOpenAiOptions, IChatClient>? chatClientFactory = null,
+        TimeSpan? progressInterval = null)
     {
+        var effectiveInterval = progressInterval ?? DefaultProgressInterval;
+        if (effectiveInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(progressInterval), "Progress interval must be greater than zero.");
+        }
+
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         _chatClientFactory = chatClientFactory ?? AzureOpenAiChatClientFactory.Create;
+        _progressInterval = effectiveInterval;
     }
 
     public Task<int> RunAsync(
@@ -68,9 +80,10 @@ public sealed class FactoryCliApp
             return command.Name switch
             {
                 "grill" => await ExecuteGrillAsync(command, stdout, stderr, stdin, cancellationToken).ConfigureAwait(false),
+                "revise-spec" => await ExecuteReviseSpecAsync(command, stdout, stderr, stdin, cancellationToken).ConfigureAwait(false),
                 "init" => await ExecuteInitAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "approve-spec" => await ExecuteApproveSpecAsync(command, stdout, cancellationToken).ConfigureAwait(false),
-                "run" => await ExecuteRunAsync(command, stdout, cancellationToken).ConfigureAwait(false),
+                "run" => await ExecuteRunAsync(command, stdout, stderr, cancellationToken).ConfigureAwait(false),
                 "status" => await ExecuteStatusAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "accept" => await ExecuteAcceptAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "request-changes" => await ExecuteRequestChangesAsync(command, stdout, cancellationToken).ConfigureAwait(false),
@@ -135,7 +148,7 @@ public sealed class FactoryCliApp
         var id = command.GetRequiredOption("id");
         var title = command.GetRequiredOption("title");
         var idea = command.GetRequiredOption("idea");
-        var maxRounds = command.GetOptionalPositiveInt("max-rounds") ?? 5;
+        var maxRounds = command.GetOptionalPositiveInt("max-rounds") ?? DefaultMaxGrillRounds;
         var maxAttempts = command.GetOptionalPositiveInt("max-attempts") ?? WorkItemContext.DefaultMaxAttempts;
         var actor = command.GetOptionalOption("actor") ?? "human";
         var maxIterations = command.GetOptionalPositiveInt("max-iterations");
@@ -172,128 +185,43 @@ public sealed class FactoryCliApp
 
         EnsureArtifactsCanBeWritten(specFullPath, specRelPath, adrFullPath, adrRelPath, force);
 
-        IChatClient? ownedChatClient = null;
+        var (grillAgent, ownedChatClient) = CreateGrillAgent(useStub, workspaceGuard, maxIterations, timeoutSeconds);
         try
         {
-            IGrillAgent grillAgent;
-            if (useStub)
-            {
-                grillAgent = new StubGrillAgent();
-            }
-            else
-            {
-                AzureOpenAiOptions azureOptions;
-                try
-                {
-                    azureOptions = AzureOpenAiOptions.FromEnvironment(_getEnvironmentVariable);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    throw new AzureOpenAiConfigurationException(ex.Message, ex);
-                }
-
-                ownedChatClient = _chatClientFactory(azureOptions);
-                var grillOptions = new NativeGrillAgentOptions(
-                    maxIterationsPerRequest: maxIterations ?? 8,
-                    executionTimeout: timeoutSeconds.HasValue
-                        ? TimeSpan.FromSeconds(timeoutSeconds.Value)
-                        : null);
-
-                grillAgent = new NativeGrillAgent(ownedChatClient, workspaceGuard, grillOptions);
-            }
-
-            var inputReader = stdin ?? TextReader.Null;
-            var history = new List<GrillExchange>();
-            var forceFinalize = false;
-            GrillDraft? finalDraft = null;
-            var round = 1;
-
             await stdout.WriteLineAsync($"Starting interactive grill session for '{id}' ({title}).").ConfigureAwait(false);
             await stdout.WriteLineAsync($"  Mode: {(useStub ? "stub" : "native-llm")} | MaxRounds: {maxRounds}").ConfigureAwait(false);
 
-            while (true)
+            var loopOutcome = await RunInteractiveGrillLoopAsync(
+                grillAgent,
+                id,
+                title,
+                idea,
+                maxRounds,
+                useStub,
+                existingSpecMarkdown: null,
+                existingAdrMarkdown: null,
+                revisionFeedback: null,
+                stdout,
+                stderr,
+                stdin,
+                cancellationToken).ConfigureAwait(false);
+
+            if (loopOutcome.ExitCode != CliExitCodes.Success || loopOutcome.Draft is null)
             {
-                var isFinalRound = round >= maxRounds;
-                var request = new GrillSessionRequest(
-                    WorkItemId: id,
-                    Title: title,
-                    InitialIdea: idea,
-                    History: history,
-                    RoundNumber: round,
-                    MaxRounds: maxRounds,
-                    ForceFinalize: forceFinalize || isFinalRound);
-
-                var turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
-
-                if (turn.Status == GrillTurnStatus.Cancelled)
-                {
-                    await stderr.WriteLineAsync($"[CANCELLED] {turn.ErrorMessage ?? "Grill session cancelled."}").ConfigureAwait(false);
-                    return CliExitCodes.Cancelled;
-                }
-
-                if (turn.Status is GrillTurnStatus.TimedOut or GrillTurnStatus.Failed)
-                {
-                    await stderr.WriteLineAsync($"[GRILL ERROR] ({turn.Status}) {turn.ErrorMessage ?? "Grill turn failed."}").ConfigureAwait(false);
-                    return CliExitCodes.UnexpectedError;
-                }
-
-                if (turn.Status == GrillTurnStatus.ReadyToDraft)
-                {
-                    if (turn.Draft is null)
-                    {
-                        await stderr.WriteLineAsync("[GRILL ERROR] Grill agent returned ReadyToDraft without draft content.").ConfigureAwait(false);
-                        return CliExitCodes.UnexpectedError;
-                    }
-
-                    finalDraft = turn.Draft;
-                    break;
-                }
-
-                if (request.ForceFinalize)
-                {
-                    await stderr.WriteLineAsync(
-                        $"[GRILL ERROR] Grill agent returned '{turn.Status}' on round {round}/{maxRounds} even though ForceFinalize was required.")
-                        .ConfigureAwait(false);
-                    return CliExitCodes.UnexpectedError;
-                }
-
-                await stdout.WriteLineAsync().ConfigureAwait(false);
-                await stdout.WriteLineAsync($"--- Grill Round {round}/{maxRounds} ---").ConfigureAwait(false);
-                for (var i = 0; i < turn.Questions.Count; i++)
-                {
-                    await stdout.WriteLineAsync($"  {i + 1}. {turn.Questions[i]}").ConfigureAwait(false);
-                }
-
-                await stdout.WriteLineAsync("Answer (or '/done' to finalize now, '/cancel' to abort):").ConfigureAwait(false);
-                var answer = await inputReader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-
-                if (answer is null || string.Equals(answer.Trim(), "/cancel", StringComparison.OrdinalIgnoreCase))
-                {
-                    await stdout.WriteLineAsync("Grill session cancelled. No files or state were written.").ConfigureAwait(false);
-                    return CliExitCodes.Cancelled;
-                }
-
-                var trimmedAnswer = answer.Trim();
-                if (string.Equals(trimmedAnswer, "/done", StringComparison.OrdinalIgnoreCase))
-                {
-                    forceFinalize = true;
-                    round++;
-                    continue;
-                }
-
-                var recordedAnswer = string.IsNullOrWhiteSpace(trimmedAnswer)
-                    ? "(no additional input)"
-                    : trimmedAnswer;
-
-                history.Add(new GrillExchange(round, turn.Questions, recordedAnswer));
-                round++;
+                return loopOutcome.ExitCode;
             }
+
+            var finalDraft = loopOutcome.Draft;
 
             // Re-validate overwrite guard right before writing artifacts to workspace.
             EnsureArtifactsCanBeWritten(specFullPath, specRelPath, adrFullPath, adrRelPath, force);
 
-            WriteWorkspaceArtifact(workspaceGuard, specFullPath, finalDraft!.SpecMarkdown);
-            WriteWorkspaceArtifact(workspaceGuard, adrFullPath, finalDraft.AdrMarkdown);
+            WriteWorkspaceArtifactsAtomically(
+                workspaceGuard,
+                specFullPath,
+                finalDraft.SpecMarkdown,
+                adrFullPath,
+                finalDraft.AdrMarkdown);
 
             var normalizedSpecRel = Path.GetRelativePath(planes.WorkspaceRoot, specFullPath).Replace('\\', '/');
             var normalizedAdrRel = Path.GetRelativePath(planes.WorkspaceRoot, adrFullPath).Replace('\\', '/');
@@ -315,6 +243,328 @@ public sealed class FactoryCliApp
         finally
         {
             ownedChatClient?.Dispose();
+        }
+    }
+
+    private async Task<int> ExecuteReviseSpecAsync(
+        ParsedCommand command,
+        TextWriter stdout,
+        TextWriter stderr,
+        TextReader? stdin,
+        CancellationToken cancellationToken)
+    {
+        command.EnsureOnlyAllowed(
+            ["workspace", "state-dir", "id", "feedback", "max-rounds", "actor", "max-iterations", "timeout-seconds"],
+            ["stub"]);
+
+        var workspace = command.GetRequiredOption("workspace");
+        var stateDir = command.GetRequiredOption("state-dir");
+        var id = command.GetRequiredOption("id");
+        var feedback = command.GetRequiredOption("feedback");
+        var maxRounds = command.GetOptionalPositiveInt("max-rounds") ?? DefaultMaxGrillRounds;
+        var actor = command.GetOptionalOption("actor") ?? "human";
+        var maxIterations = command.GetOptionalPositiveInt("max-iterations");
+        var timeoutSeconds = command.GetOptionalPositiveInt("timeout-seconds");
+        var useStub = command.HasFlag("stub");
+
+        var planes = ControlDataPlaneGuard.ValidateAndResolve(workspace, stateDir);
+        if (!Directory.Exists(planes.WorkspaceRoot))
+        {
+            throw new CliUsageException($"Workspace directory does not exist: '{planes.WorkspaceRoot}'.");
+        }
+
+        var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
+        var item = await LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
+
+        if (item.State != WorkItemState.AwaitingSpecApproval)
+        {
+            throw new InvalidStateTransitionException(
+                item.State,
+                $"Cannot revise spec from state '{item.State}'. Work item must be in '{WorkItemState.AwaitingSpecApproval}'.",
+                WorkItemState.Draft);
+        }
+
+        if (string.IsNullOrWhiteSpace(item.SpecPath) || string.IsNullOrWhiteSpace(item.AdrPath))
+        {
+            throw new ArgumentException($"Work item '{item.Id}' is missing SpecPath or AdrPath.");
+        }
+
+        var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
+        var specFullPath = workspaceGuard.ResolveWithinRoot(planes.WorkspaceRoot, workspaceGuard.ResolvePath(item.SpecPath));
+        var adrFullPath = workspaceGuard.ResolveWithinRoot(planes.WorkspaceRoot, workspaceGuard.ResolvePath(item.AdrPath));
+
+        if (!File.Exists(specFullPath))
+        {
+            throw new KeyNotFoundException($"Existing spec file '{item.SpecPath}' was not found in workspace '{planes.WorkspaceRoot}'.");
+        }
+
+        if (!File.Exists(adrFullPath))
+        {
+            throw new KeyNotFoundException($"Existing ADR file '{item.AdrPath}' was not found in workspace '{planes.WorkspaceRoot}'.");
+        }
+
+        var existingSpecMarkdown = await File.ReadAllTextAsync(specFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        var existingAdrMarkdown = await File.ReadAllTextAsync(adrFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+
+        var (grillAgent, ownedChatClient) = CreateGrillAgent(useStub, workspaceGuard, maxIterations, timeoutSeconds);
+        try
+        {
+            await stdout.WriteLineAsync($"Starting interactive spec revision for '{item.Id}' ({item.Title}).").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Mode: {(useStub ? "stub" : "native-llm")} | MaxRounds: {maxRounds}").ConfigureAwait(false);
+
+            var loopOutcome = await RunInteractiveGrillLoopAsync(
+                grillAgent,
+                item.Id,
+                item.Title,
+                initialIdea: item.Title,
+                maxRounds,
+                useStub,
+                existingSpecMarkdown,
+                existingAdrMarkdown,
+                revisionFeedback: feedback,
+                stdout,
+                stderr,
+                stdin,
+                cancellationToken).ConfigureAwait(false);
+
+            if (loopOutcome.ExitCode != CliExitCodes.Success || loopOutcome.Draft is null)
+            {
+                return loopOutcome.ExitCode;
+            }
+
+            var finalDraft = loopOutcome.Draft;
+            var normalizedSpecRel = Path.GetRelativePath(planes.WorkspaceRoot, specFullPath).Replace('\\', '/');
+            var normalizedAdrRel = Path.GetRelativePath(planes.WorkspaceRoot, adrFullPath).Replace('\\', '/');
+
+            // Atomic HITL 1 revision: AwaitingSpecApproval -> Draft -> write artifacts -> AwaitingSpecApproval -> save.
+            item.RequestSpecRevision(feedback, actor);
+
+            WriteWorkspaceArtifactsAtomically(
+                workspaceGuard,
+                specFullPath,
+                finalDraft.SpecMarkdown,
+                adrFullPath,
+                finalDraft.AdrMarkdown);
+
+            item.SubmitForSpecApproval(normalizedSpecRel, normalizedAdrRel, actor);
+            await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+
+            await stdout.WriteLineAsync().ConfigureAwait(false);
+            await stdout.WriteLineAsync($"Spec revision completed for '{item.Id}' -> State: '{item.State}' (HITL 1).").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Summary:  {finalDraft.Summary}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  Spec:     {specFullPath}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  ADR:      {adrFullPath}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"  StateDir: {planes.WorkItemsDirectory}").ConfigureAwait(false);
+            await stdout.WriteLineAsync($"Next step: review revised Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+
+            return CliExitCodes.Success;
+        }
+        finally
+        {
+            ownedChatClient?.Dispose();
+        }
+    }
+
+    private (IGrillAgent Agent, IChatClient? OwnedChatClient) CreateGrillAgent(
+        bool useStub,
+        SafePathGuard workspaceGuard,
+        int? maxIterations,
+        int? timeoutSeconds)
+    {
+        if (useStub)
+        {
+            return (new StubGrillAgent(), null);
+        }
+
+        AzureOpenAiOptions azureOptions;
+        try
+        {
+            azureOptions = AzureOpenAiOptions.FromEnvironment(_getEnvironmentVariable);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new AzureOpenAiConfigurationException(ex.Message, ex);
+        }
+
+        var chatClient = _chatClientFactory(azureOptions);
+        var grillOptions = new NativeGrillAgentOptions(
+            maxIterationsPerRequest: maxIterations ?? 8,
+            executionTimeout: timeoutSeconds.HasValue
+                ? TimeSpan.FromSeconds(timeoutSeconds.Value)
+                : null);
+
+        return (new NativeGrillAgent(chatClient, workspaceGuard, grillOptions), chatClient);
+    }
+
+    private async Task<(int ExitCode, GrillDraft? Draft)> RunInteractiveGrillLoopAsync(
+        IGrillAgent grillAgent,
+        string id,
+        string title,
+        string initialIdea,
+        int maxRounds,
+        bool useStub,
+        string? existingSpecMarkdown,
+        string? existingAdrMarkdown,
+        string? revisionFeedback,
+        TextWriter stdout,
+        TextWriter stderr,
+        TextReader? stdin,
+        CancellationToken cancellationToken)
+    {
+        var inputReader = stdin ?? TextReader.Null;
+        var history = new List<GrillExchange>();
+        var forceFinalize = false;
+        var round = 1;
+
+        while (true)
+        {
+            var isFinalRound = round >= maxRounds;
+            var request = new GrillSessionRequest(
+                WorkItemId: id,
+                Title: title,
+                InitialIdea: initialIdea,
+                History: history,
+                RoundNumber: round,
+                MaxRounds: maxRounds,
+                ForceFinalize: forceFinalize || isFinalRound,
+                ExistingSpecMarkdown: existingSpecMarkdown,
+                ExistingAdrMarkdown: existingAdrMarkdown,
+                RevisionFeedback: revisionFeedback);
+
+            GrillTurnResult turn;
+            if (useStub)
+            {
+                turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await using (CliProgressIndicator.Start(stderr, "Waiting for model...", _progressInterval, cancellationToken))
+                {
+                    turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (turn.Status == GrillTurnStatus.Cancelled)
+            {
+                await stderr.WriteLineAsync($"[CANCELLED] {turn.ErrorMessage ?? "Grill session cancelled."}").ConfigureAwait(false);
+                return (CliExitCodes.Cancelled, null);
+            }
+
+            if (turn.Status is GrillTurnStatus.TimedOut or GrillTurnStatus.Failed)
+            {
+                await stderr.WriteLineAsync($"[GRILL ERROR] ({turn.Status}) {turn.ErrorMessage ?? "Grill turn failed."}").ConfigureAwait(false);
+                return (CliExitCodes.UnexpectedError, null);
+            }
+
+            if (turn.Status == GrillTurnStatus.ReadyToDraft)
+            {
+                if (turn.Draft is null)
+                {
+                    await stderr.WriteLineAsync("[GRILL ERROR] Grill agent returned ReadyToDraft without draft content.").ConfigureAwait(false);
+                    return (CliExitCodes.UnexpectedError, null);
+                }
+
+                return (CliExitCodes.Success, turn.Draft);
+            }
+
+            if (request.ForceFinalize)
+            {
+                await stderr.WriteLineAsync(
+                    $"[GRILL ERROR] Grill agent returned '{turn.Status}' on round {round}/{maxRounds} even though ForceFinalize was required.")
+                    .ConfigureAwait(false);
+                return (CliExitCodes.UnexpectedError, null);
+            }
+
+            await stdout.WriteLineAsync().ConfigureAwait(false);
+            await stdout.WriteLineAsync($"--- Grill Round {round}/{maxRounds} ---").ConfigureAwait(false);
+            for (var i = 0; i < turn.Questions.Count; i++)
+            {
+                await stdout.WriteLineAsync($"  {i + 1}. {turn.Questions[i]}").ConfigureAwait(false);
+            }
+
+            await stdout.WriteLineAsync("Answer (or '/done' to finalize now, '/cancel' to abort):").ConfigureAwait(false);
+            var answer = await inputReader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+
+            if (answer is null || string.Equals(answer.Trim(), "/cancel", StringComparison.OrdinalIgnoreCase))
+            {
+                await stdout.WriteLineAsync("Grill session cancelled. No files or state were written.").ConfigureAwait(false);
+                return (CliExitCodes.Cancelled, null);
+            }
+
+            var trimmedAnswer = answer.Trim();
+            if (string.Equals(trimmedAnswer, "/done", StringComparison.OrdinalIgnoreCase))
+            {
+                forceFinalize = true;
+                round++;
+                continue;
+            }
+
+            var recordedAnswer = string.IsNullOrWhiteSpace(trimmedAnswer)
+                ? "(no additional input)"
+                : trimmedAnswer;
+
+            history.Add(new GrillExchange(round, turn.Questions, recordedAnswer));
+            round++;
+        }
+    }
+
+    private static void WriteWorkspaceArtifactsAtomically(
+        SafePathGuard workspaceGuard,
+        string specFullPath,
+        string specMarkdown,
+        string adrFullPath,
+        string adrMarkdown)
+    {
+        var specTempPath = PrepareTempArtifact(workspaceGuard, specFullPath, specMarkdown);
+        string? adrTempPath = null;
+
+        try
+        {
+            adrTempPath = PrepareTempArtifact(workspaceGuard, adrFullPath, adrMarkdown);
+
+            File.Move(specTempPath, specFullPath, overwrite: true);
+            specTempPath = null;
+
+            File.Move(adrTempPath, adrFullPath, overwrite: true);
+            adrTempPath = null;
+        }
+        finally
+        {
+            CleanupTempFile(specTempPath);
+            CleanupTempFile(adrTempPath);
+        }
+    }
+
+    private static string PrepareTempArtifact(SafePathGuard workspaceGuard, string fullPath, string markdown)
+    {
+        var parentDir = Path.GetDirectoryName(fullPath)
+            ?? throw new InvalidOperationException($"Could not determine parent directory for '{fullPath}'.");
+
+        _ = workspaceGuard.ResolveDirectory(parentDir);
+        Directory.CreateDirectory(parentDir);
+
+        var fileName = Path.GetFileName(fullPath);
+        var tempPath = Path.Combine(parentDir, $".{fileName}.{Guid.NewGuid():N}.tmp");
+        var contentWithTrailingNewline = markdown.EndsWith('\n') ? markdown : markdown + Environment.NewLine;
+
+        File.WriteAllText(tempPath, contentWithTrailingNewline, Utf8NoBom);
+        return tempPath;
+    }
+
+    private static void CleanupTempFile(string? tempPath)
+    {
+        if (string.IsNullOrEmpty(tempPath) || !File.Exists(tempPath))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(tempPath);
+        }
+        catch
+        {
+            // Best-effort cleanup.
         }
     }
 
@@ -341,19 +591,6 @@ public sealed class FactoryCliApp
             throw new ArtifactAlreadyExistsException(
                 $"ADR file '{adrRelPath}' already exists in workspace. Pass --force to overwrite or specify a different --adr path.");
         }
-    }
-
-    private static void WriteWorkspaceArtifact(SafePathGuard workspaceGuard, string fullPath, string markdown)
-    {
-        var parentDir = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(parentDir))
-        {
-            _ = workspaceGuard.ResolveDirectory(parentDir);
-            Directory.CreateDirectory(parentDir);
-        }
-
-        var contentWithTrailingNewline = markdown.EndsWith('\n') ? markdown : markdown + Environment.NewLine;
-        File.WriteAllText(fullPath, contentWithTrailingNewline, Utf8NoBom);
     }
 
     private static string SanitizeFileSlug(string id)
@@ -452,6 +689,7 @@ public sealed class FactoryCliApp
     private async Task<int> ExecuteRunAsync(
         ParsedCommand command,
         TextWriter stdout,
+        TextWriter stderr,
         CancellationToken cancellationToken)
     {
         command.EnsureOnlyAllowed(
@@ -521,7 +759,18 @@ public sealed class FactoryCliApp
                 defaultTarget: new VerificationTarget(DotNetVerificationAdapter.StackId, "."));
 
             var engine = new WorkflowEngine(store, codingAgent, verifier);
-            var result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
+            WorkItemContext result;
+            if (useStub)
+            {
+                result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await using (CliProgressIndicator.Start(stderr, "Waiting for model...", _progressInterval, cancellationToken))
+                {
+                    result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
+                }
+            }
 
             await stdout.WriteLineAsync($"Run finished for '{result.Id}'.").ConfigureAwait(false);
             await stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
@@ -742,6 +991,7 @@ public sealed class FactoryCliApp
         stdout.WriteLine();
         stdout.WriteLine("Commands:");
         stdout.WriteLine("  grill           --workspace <dir> --state-dir <dir> --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
+        stdout.WriteLine("  revise-spec     --workspace <dir> --state-dir <dir> --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
         stdout.WriteLine("  init            --workspace <dir> --state-dir <dir> --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
         stdout.WriteLine("  approve-spec    --state-dir <dir> --id <id> [--actor <name>]");
         stdout.WriteLine("  run             --workspace <dir> --state-dir <dir> --id <id> [--stub] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
@@ -751,7 +1001,7 @@ public sealed class FactoryCliApp
         stdout.WriteLine("  resume          --state-dir <dir> --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
         stdout.WriteLine("  reject          --state-dir <dir> --id <id> --reason <msg> [--actor <name>]");
         stdout.WriteLine();
-        stdout.WriteLine("Environment variables (required for 'grill' and 'run' without --stub):");
+        stdout.WriteLine("Environment variables (required for 'grill', 'revise-spec', and 'run' without --stub):");
         stdout.WriteLine($"  {AzureOpenAiOptions.EndpointEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.DeploymentNameEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.ApiKeyEnvVar} (optional; defaults to DefaultAzureCredential)");

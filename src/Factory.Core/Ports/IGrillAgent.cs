@@ -9,7 +9,10 @@ public sealed record GrillSessionRequest(
     IReadOnlyList<GrillExchange> History,
     int RoundNumber,
     int MaxRounds,
-    bool ForceFinalize = false);
+    bool ForceFinalize = false,
+    string? ExistingSpecMarkdown = null,
+    string? ExistingAdrMarkdown = null,
+    string? RevisionFeedback = null);
 
 public interface IGrillAgent
 {

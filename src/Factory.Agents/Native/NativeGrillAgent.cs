@@ -138,14 +138,40 @@ public sealed class NativeGrillAgent : IGrillAgent
 
     private static string BuildPrompt(GrillSessionRequest request)
     {
+        var isRevision = !string.IsNullOrWhiteSpace(request.RevisionFeedback)
+            || !string.IsNullOrWhiteSpace(request.ExistingSpecMarkdown)
+            || !string.IsNullOrWhiteSpace(request.ExistingAdrMarkdown);
+
         var builder = new StringBuilder();
         builder.AppendLine($"Work Item ID: {request.WorkItemId}");
         builder.AppendLine($"Title: {request.Title}");
+        builder.AppendLine($"Mode: {(isRevision ? "spec-revision" : "initial-grill")}");
         builder.AppendLine($"Round: {request.RoundNumber}/{request.MaxRounds}");
         builder.AppendLine($"ForceFinalize: {(request.ForceFinalize ? "true" : "false")}");
         builder.AppendLine();
         builder.AppendLine("Initial Idea:");
         builder.AppendLine(request.InitialIdea.Trim());
+
+        if (!string.IsNullOrWhiteSpace(request.RevisionFeedback))
+        {
+            builder.AppendLine();
+            builder.AppendLine("Human Revision Feedback (must be fully resolved):");
+            builder.AppendLine(request.RevisionFeedback.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ExistingSpecMarkdown))
+        {
+            builder.AppendLine();
+            builder.AppendLine("Existing Spec Markdown (revise while preserving valid decisions):");
+            builder.AppendLine(request.ExistingSpecMarkdown.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ExistingAdrMarkdown))
+        {
+            builder.AppendLine();
+            builder.AppendLine("Existing ADR Markdown (revise while preserving valid decisions):");
+            builder.AppendLine(request.ExistingAdrMarkdown.Trim());
+        }
 
         if (request.History is { Count: > 0 })
         {
@@ -166,6 +192,18 @@ public sealed class NativeGrillAgent : IGrillAgent
         }
 
         builder.AppendLine();
+        builder.AppendLine("Mandatory Guidelines:");
+        if (request.RoundNumber == 1 || isRevision)
+        {
+            builder.AppendLine("- Call list_files and read_file on key repository/structure files (.slnx, .sln, .csproj, package.json, README.md, etc.) before making assumptions about stack, language, or file formats.");
+        }
+
+        builder.AppendLine("- Reply in the exact same language used by the user in Initial Idea / Human Revision Feedback.");
+        if (isRevision)
+        {
+            builder.AppendLine("- Preserve valid decisions from the existing Spec and ADR while resolving every point raised in Human Revision Feedback.");
+        }
+
         if (request.ForceFinalize)
         {
             builder.Append(
@@ -174,7 +212,7 @@ public sealed class NativeGrillAgent : IGrillAgent
         else
         {
             builder.Append(
-                "Inspect workspace files read-only if helpful, then return strictly a single JSON object with status=\"needs_more_info\" (and concise clarifying questions) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).");
+                "Return strictly a single JSON object with either status=\"needs_more_info\" (containing EXACTLY 1 short, atomic, non-compound question in \"questions\", with concise options and a recommended default when helpful) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).");
         }
 
         return builder.ToString();

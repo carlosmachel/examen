@@ -228,6 +228,63 @@ public sealed class NativeGrillAgentTests : IDisposable
     }
 
     [Fact]
+    public async Task RunTurnAsync_RevisionPromptAndInstructions_EnforceGroundingSameLanguageAndSingleAtomicQuestion()
+    {
+        Assert.Contains("list_files", NativeGrillAgentOptions.DefaultSystemInstructions);
+        Assert.Contains(".slnx", NativeGrillAgentOptions.DefaultSystemInstructions);
+        Assert.Contains("same language", NativeGrillAgentOptions.DefaultSystemInstructions, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("EXACTLY 1", NativeGrillAgentOptions.DefaultSystemInstructions);
+
+        string? capturedPrompt = null;
+        string? capturedInstructions = null;
+
+        var fakeClient = new ScriptedFakeChatClient(
+        [
+            (messages, options, _) =>
+            {
+                capturedInstructions = options?.Instructions;
+                capturedPrompt = string.Join("\n", messages.Select(m => m.Text));
+                return Task.FromResult(new ChatResponse(new ChatMessage(
+                    ChatRole.Assistant,
+                    """
+                    {
+                      "status": "ready_to_draft",
+                      "questions": [],
+                      "spec_markdown": "# Spec Revisada\n\nUsa XDocument para .slnx.",
+                      "adr_markdown": "# ADR Revisada\n\nParser XML.",
+                      "summary": "Spec e ADR revisadas em portugues."
+                    }
+                    """)));
+            }
+        ]);
+
+        var agent = new NativeGrillAgent(fakeClient, new SafePathGuard(_workspaceRoot));
+        var result = await agent.RunTurnAsync(new GrillSessionRequest(
+            WorkItemId: "WI-REV-PROMPT",
+            Title: "Repo2Mermaid",
+            InitialIdea: "Gerar diagrama Mermaid de projetos .NET.",
+            History: [],
+            RoundNumber: 1,
+            MaxRounds: 8,
+            ForceFinalize: false,
+            ExistingSpecMarkdown: "# Spec Antiga\n\nAssume .sln texto.",
+            ExistingAdrMarkdown: "# ADR Antiga\n\nRegex em .sln.",
+            RevisionFeedback: "O repo usa .slnx em XML; corrigir a spec e a ADR em portugues."));
+
+        Assert.Equal(GrillTurnStatus.ReadyToDraft, result.Status);
+        Assert.NotNull(capturedInstructions);
+        Assert.Contains("MANDATORY WORKSPACE GROUNDING", capturedInstructions);
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("Mode: spec-revision", capturedPrompt);
+        Assert.Contains("# Spec Antiga", capturedPrompt);
+        Assert.Contains("# ADR Antiga", capturedPrompt);
+        Assert.Contains("O repo usa .slnx em XML", capturedPrompt);
+        Assert.Contains("list_files", capturedPrompt);
+        Assert.Contains("same language", capturedPrompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("EXACTLY 1", capturedPrompt);
+    }
+
+    [Fact]
     public async Task RunTurnAsync_ReturnsTimedOut_WhenExecutionExceedsTimeout()
     {
         var slowClient = new ScriptedFakeChatClient(

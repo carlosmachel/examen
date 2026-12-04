@@ -11,13 +11,7 @@ public static class AzureOpenAiChatClientFactory
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        if (string.IsNullOrWhiteSpace(options.Endpoint)
-            || !Uri.TryCreate(options.Endpoint, UriKind.Absolute, out var endpointUri)
-            || (endpointUri.Scheme != Uri.UriSchemeHttps && endpointUri.Scheme != Uri.UriSchemeHttp))
-        {
-            throw new InvalidOperationException(
-                $"Invalid Azure OpenAI endpoint '{options.Endpoint}'. Expected an absolute http(s) URI.");
-        }
+        var endpointUri = AzureOpenAiOptions.ValidateEndpointUri(options.Endpoint);
 
         if (string.IsNullOrWhiteSpace(options.DeploymentName))
         {

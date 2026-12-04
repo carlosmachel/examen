@@ -337,12 +337,64 @@ public sealed class FactoryCliTests : IDisposable
         Assert.Equal("gpt-4.1", withDefaultCred.DeploymentName);
         Assert.Null(withDefaultCred.ApiKey);
 
+        var cognitiveServices = AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.cognitiveservices.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
+            _ => null
+        });
+
+        Assert.Equal("https://my-resource.cognitiveservices.azure.com/", cognitiveServices.Endpoint);
+
         Assert.Throws<InvalidOperationException>(() => AzureOpenAiOptions.FromEnvironment(key => key switch
         {
             AzureOpenAiOptions.EndpointEnvVar => "not-a-uri",
             AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-4.1",
             _ => null
         }));
+    }
+
+    [Theory]
+    [InlineData("https://my-resource.openai.azure.com/openai/v1")]
+    [InlineData("https://my-resource.openai.azure.com/openai/v1/")]
+    [InlineData("https://my-resource.openai.azure.com/openai/deployments/gpt-5/chat/completions")]
+    [InlineData("https://my-resource.cognitiveservices.azure.com/openai")]
+    [InlineData("https://my-foundry.services.ai.azure.com/api/projects/my-project")]
+    public async Task AzureOpenAiOptions_AndFactory_FailFastOnEndpointsContainingApiPaths(string invalidEndpoint)
+    {
+        var optionsEx = Assert.Throws<InvalidOperationException>(() => AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => invalidEndpoint,
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
+            _ => null
+        }));
+        Assert.Contains("base URL", optionsEx.Message, StringComparison.OrdinalIgnoreCase);
+
+        var factoryEx = Assert.Throws<InvalidOperationException>(() =>
+            AzureOpenAiChatClientFactory.Create(new AzureOpenAiOptions(invalidEndpoint, "gpt-5-mini", "fake-key")));
+        Assert.Contains("base URL", factoryEx.Message, StringComparison.OrdinalIgnoreCase);
+
+        var app = new FactoryCliApp(getEnvironmentVariable: key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => invalidEndpoint,
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
+            _ => null
+        });
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", $"WI-EP-{Math.Abs(invalidEndpoint.GetHashCode())}", "--title", "Endpoint check", "--spec", "spec.md", "--adr", "adr.md")).ExitCode);
+
+        var id = $"WI-EP-{Math.Abs(invalidEndpoint.GetHashCode())}";
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app, "approve-spec", "--state-dir", _stateDir, "--id", id)).ExitCode);
+
+        var (runCode, _, runErr) = await InvokeAsync(
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", id);
+
+        Assert.Equal(CliExitCodes.ConfigurationError, runCode);
+        Assert.Contains("base URL", runErr, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
