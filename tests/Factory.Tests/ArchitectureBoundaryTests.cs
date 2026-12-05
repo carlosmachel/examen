@@ -109,6 +109,9 @@ public sealed class ArchitectureBoundaryTests
         {
             var refs = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
             Assert.DoesNotContain("Factory.Cli", refs);
+            Assert.DoesNotContain(
+                refs,
+                name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
         }
 
         var cliRefs = typeof(FactoryCliApp).Assembly

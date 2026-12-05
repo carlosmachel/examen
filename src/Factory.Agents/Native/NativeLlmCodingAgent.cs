@@ -16,15 +16,18 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
     private readonly IChatClient _chatClient;
     private readonly IWorkspacePathGuard _pathGuard;
     private readonly NativeCodingAgentOptions _options;
+    private readonly IProgress<string>? _progress;
 
     public NativeLlmCodingAgent(
         IChatClient chatClient,
         IWorkspacePathGuard pathGuard,
-        NativeCodingAgentOptions? options = null)
+        NativeCodingAgentOptions? options = null,
+        IProgress<string>? progress = null)
     {
         _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
         _pathGuard = pathGuard ?? throw new ArgumentNullException(nameof(pathGuard));
         _options = options ?? new NativeCodingAgentOptions();
+        _progress = progress;
     }
 
     public async Task<AgentExecutionResult> ExecuteAsync(
@@ -46,10 +49,14 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
                 ErrorMessage: "Execution cancelled.");
         }
 
-        var toolkit = new WorkspaceAciToolkit(_pathGuard, _options);
+        var toolkit = new WorkspaceAciToolkit(_pathGuard, _options, _progress);
         var tools = toolkit.CreateTools();
 
-        var tracker = new ExecutionTrackingChatClient(_chatClient, _options.MaxIterationsPerRequest);
+        var tracker = new ExecutionTrackingChatClient(
+            _chatClient,
+            _options.MaxIterationsPerRequest,
+            _progress,
+            $"attempt {request.AttemptNumber}/{request.Context.MaxAttempts}");
         var functionInvokingClient = new FunctionInvokingChatClient(tracker)
         {
             MaximumIterationsPerRequest = _options.MaxIterationsPerRequest
@@ -150,7 +157,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         }
     }
 
-    private static string BuildPrompt(AgentExecutionRequest request)
+    private string BuildPrompt(AgentExecutionRequest request)
     {
         var context = request.Context;
         var builder = new StringBuilder();
@@ -176,16 +183,86 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
             }
         }
 
+        var specContent = TryReadWorkspaceDocument(context.SpecPath);
+        if (specContent is not null)
+        {
+            builder.AppendLine();
+            builder.AppendLine($"=== SPEC ({context.SpecPath}) ===");
+            builder.AppendLine(specContent);
+        }
+
+        var adrContent = TryReadWorkspaceDocument(context.AdrPath);
+        if (adrContent is not null)
+        {
+            builder.AppendLine();
+            builder.AppendLine($"=== ADR ({context.AdrPath}) ===");
+            builder.AppendLine(adrContent);
+        }
+
         if (!string.IsNullOrWhiteSpace(request.PreviousFailureSummary))
         {
             builder.AppendLine();
-            builder.AppendLine("Previous verification failure summary (address this root cause):");
+            builder.AppendLine("Previous verification failure or human guidance (address this root cause):");
             builder.AppendLine(request.PreviousFailureSummary.Trim());
         }
 
         builder.AppendLine();
-        builder.Append("Apply the required code changes using only the workspace file tools, then summarize what changed.");
+        builder.Append("Apply the required code changes and real automated tests using only the workspace file tools, then summarize what changed.");
         return builder.ToString();
+    }
+
+    private string? TryReadWorkspaceDocument(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolved = _pathGuard.ResolvePath(relativePath.Trim());
+            var safeFullPath = _pathGuard.ResolveWithinRoot(_pathGuard.RootDirectory, resolved);
+            if (!File.Exists(safeFullPath))
+            {
+                return null;
+            }
+
+            var buffer = new StringBuilder();
+            var bytesRead = 0;
+            var truncated = false;
+
+            using var reader = new StreamReader(safeFullPath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                var lineBytes = Encoding.UTF8.GetByteCount(line) + 1;
+                if (bytesRead + lineBytes > _options.MaxReadBytes)
+                {
+                    if (bytesRead == 0)
+                    {
+                        var maxChars = Math.Max(32, _options.MaxReadBytes - 32);
+                        buffer.AppendLine(line.Length > maxChars ? line[..maxChars] : line);
+                    }
+
+                    truncated = true;
+                    break;
+                }
+
+                buffer.AppendLine(line);
+                bytesRead += lineBytes;
+            }
+
+            if (truncated)
+            {
+                buffer.Append($"[TRUNCATED: Document exceeded {_options.MaxReadBytes} bytes; use read_file with startLine/endLine for remaining sections.]");
+            }
+
+            return buffer.ToString().TrimEnd('\r', '\n');
+        }
+        catch (Exception ex) when (ex is WorkspacePathViolationException or ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     private static string Truncate(string value, int maxLength)
@@ -203,6 +280,8 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
     private sealed class ExecutionTrackingChatClient : DelegatingChatClient
     {
         private readonly int _maxIterations;
+        private readonly IProgress<string>? _progress;
+        private readonly string _attemptLabel;
         private readonly Lock _sync = new();
         private int _iterationsUsed;
         private long _inputTokens;
@@ -212,10 +291,16 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         private bool _previousTurnRequestedTools;
         private bool _hitIterationLimit;
 
-        public ExecutionTrackingChatClient(IChatClient innerClient, int maxIterations)
+        public ExecutionTrackingChatClient(
+            IChatClient innerClient,
+            int maxIterations,
+            IProgress<string>? progress,
+            string attemptLabel)
             : base(innerClient)
         {
             _maxIterations = maxIterations;
+            _progress = progress;
+            _attemptLabel = attemptLabel;
         }
 
         public int IterationsUsed
@@ -260,6 +345,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            int currentIteration;
             lock (_sync)
             {
                 var toolsStrippedAfterToolCall = _previousTurnRequestedTools
@@ -274,7 +360,10 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
                 }
 
                 _iterationsUsed++;
+                currentIteration = _iterationsUsed;
             }
+
+            _progress?.Report($"Thinking ({_attemptLabel}, turn {currentIteration}/{_maxIterations})...");
 
             var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
 

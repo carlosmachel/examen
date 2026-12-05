@@ -17,15 +17,18 @@ public sealed class NativeGrillAgent : IGrillAgent
     private readonly IChatClient _chatClient;
     private readonly IWorkspacePathGuard _pathGuard;
     private readonly NativeGrillAgentOptions _options;
+    private readonly IProgress<string>? _progress;
 
     public NativeGrillAgent(
         IChatClient chatClient,
         IWorkspacePathGuard pathGuard,
-        NativeGrillAgentOptions? options = null)
+        NativeGrillAgentOptions? options = null,
+        IProgress<string>? progress = null)
     {
         _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
         _pathGuard = pathGuard ?? throw new ArgumentNullException(nameof(pathGuard));
         _options = options ?? new NativeGrillAgentOptions();
+        _progress = progress;
     }
 
     public async Task<GrillTurnResult> RunTurnAsync(
@@ -52,10 +55,14 @@ public sealed class NativeGrillAgent : IGrillAgent
             maxReadLines: _options.MaxReadLines,
             maxReadBytes: _options.MaxReadBytes);
 
-        var toolkit = new WorkspaceAciToolkit(_pathGuard, toolkitOptions);
+        var toolkit = new WorkspaceAciToolkit(_pathGuard, toolkitOptions, _progress);
         var readOnlyTools = toolkit.CreateReadOnlyTools();
 
-        var tracker = new GrillTrackingChatClient(_chatClient, _options.MaxIterationsPerRequest);
+        var tracker = new GrillTrackingChatClient(
+            _chatClient,
+            _options.MaxIterationsPerRequest,
+            _progress,
+            $"round {request.RoundNumber}/{request.MaxRounds}");
         var functionInvokingClient = new FunctionInvokingChatClient(tracker)
         {
             MaximumIterationsPerRequest = _options.MaxIterationsPerRequest
@@ -429,6 +436,8 @@ public sealed class NativeGrillAgent : IGrillAgent
     private sealed class GrillTrackingChatClient : DelegatingChatClient
     {
         private readonly int _maxIterations;
+        private readonly IProgress<string>? _progress;
+        private readonly string _roundLabel;
         private readonly Lock _sync = new();
         private int _iterationsUsed;
         private long _inputTokens;
@@ -438,10 +447,16 @@ public sealed class NativeGrillAgent : IGrillAgent
         private bool _previousTurnRequestedTools;
         private bool _hitIterationLimit;
 
-        public GrillTrackingChatClient(IChatClient innerClient, int maxIterations)
+        public GrillTrackingChatClient(
+            IChatClient innerClient,
+            int maxIterations,
+            IProgress<string>? progress,
+            string roundLabel)
             : base(innerClient)
         {
             _maxIterations = maxIterations;
+            _progress = progress;
+            _roundLabel = roundLabel;
         }
 
         public int IterationsUsed
@@ -486,6 +501,7 @@ public sealed class NativeGrillAgent : IGrillAgent
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            int currentIteration;
             lock (_sync)
             {
                 var toolsStrippedAfterToolCall = _previousTurnRequestedTools
@@ -500,7 +516,10 @@ public sealed class NativeGrillAgent : IGrillAgent
                 }
 
                 _iterationsUsed++;
+                currentIteration = _iterationsUsed;
             }
+
+            _progress?.Report($"Thinking ({_roundLabel}, turn {currentIteration}/{_maxIterations})...");
 
             var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
 

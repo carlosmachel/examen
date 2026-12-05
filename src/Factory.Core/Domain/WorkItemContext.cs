@@ -315,7 +315,7 @@ public sealed class WorkItemContext
         EnsureNonEmpty(guidance, nameof(guidance));
 
         AttemptCount = 0;
-        LastFailureReason = null;
+        LastFailureReason = returnToSpecApproval ? null : guidance.Trim();
         Evidence = null;
 
         if (returnToSpecApproval)

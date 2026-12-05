@@ -1,13 +1,21 @@
 namespace Factory.Agents.Providers;
 
+public enum AzureOpenAiApiMode
+{
+    ChatCompletions,
+    Responses
+}
+
 public sealed record AzureOpenAiOptions(
     string Endpoint,
     string DeploymentName,
-    string? ApiKey = null)
+    string? ApiKey = null,
+    AzureOpenAiApiMode ApiMode = AzureOpenAiApiMode.ChatCompletions)
 {
     public const string EndpointEnvVar = "AZURE_OPENAI_ENDPOINT";
     public const string DeploymentNameEnvVar = "AZURE_OPENAI_DEPLOYMENT_NAME";
     public const string ApiKeyEnvVar = "AZURE_OPENAI_API_KEY";
+    public const string ApiModeEnvVar = "AZURE_OPENAI_API_MODE";
 
     public static AzureOpenAiOptions FromEnvironment(Func<string, string?>? getEnvironmentVariable = null)
     {
@@ -16,6 +24,7 @@ public sealed record AzureOpenAiOptions(
         var endpoint = reader(EndpointEnvVar)?.Trim();
         var deploymentName = reader(DeploymentNameEnvVar)?.Trim();
         var apiKey = reader(ApiKeyEnvVar)?.Trim();
+        var rawApiMode = reader(ApiModeEnvVar)?.Trim();
 
         var missing = new List<string>(2);
         if (string.IsNullOrWhiteSpace(endpoint))
@@ -36,11 +45,29 @@ public sealed record AzureOpenAiOptions(
         }
 
         var normalizedEndpoint = ValidateAndNormalizeEndpoint(endpoint!);
+        var apiMode = ParseApiMode(rawApiMode);
 
         return new AzureOpenAiOptions(
             Endpoint: normalizedEndpoint,
             DeploymentName: deploymentName!,
-            ApiKey: string.IsNullOrWhiteSpace(apiKey) ? null : apiKey);
+            ApiKey: string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
+            ApiMode: apiMode);
+    }
+
+    public static AzureOpenAiApiMode ParseApiMode(string? rawApiMode)
+    {
+        if (string.IsNullOrWhiteSpace(rawApiMode))
+        {
+            return AzureOpenAiApiMode.ChatCompletions;
+        }
+
+        return rawApiMode.Trim().ToLowerInvariant() switch
+        {
+            "chat" or "chat-completions" or "chatcompletions" => AzureOpenAiApiMode.ChatCompletions,
+            "responses" => AzureOpenAiApiMode.Responses,
+            _ => throw new InvalidOperationException(
+                $"Invalid {ApiModeEnvVar} value '{rawApiMode}'. Supported values: 'chat' (default), 'chat-completions', or 'responses'.")
+        };
     }
 
     public static Uri ValidateEndpointUri(string? endpoint)

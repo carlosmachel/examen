@@ -130,6 +130,7 @@ public sealed class WorkItemContextFsmTests
         item.ResumeFromEscalation("Use invariant culture when parsing XML.", returnToSpecApproval: false);
         Assert.Equal(WorkItemState.Implementing, item.State);
         Assert.Equal(0, item.AttemptCount);
+        Assert.Equal("Use invariant culture when parsing XML.", item.LastFailureReason);
 
         // Escalate again and return to HITL 1
         item.BeginVerification();
@@ -137,6 +138,7 @@ public sealed class WorkItemContextFsmTests
         item.ResumeFromEscalation("Clarify output format in spec.", returnToSpecApproval: true);
         Assert.Equal(WorkItemState.AwaitingSpecApproval, item.State);
         Assert.False(item.IsSpecApproved);
+        Assert.Null(item.LastFailureReason);
     }
 
     [Fact]

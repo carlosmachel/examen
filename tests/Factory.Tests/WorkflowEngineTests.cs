@@ -89,4 +89,74 @@ public sealed class WorkflowEngineTests : IDisposable
         Assert.Equal(3, escalated.AttemptCount);
         Assert.Equal("Failure 3", escalated.LastFailureReason);
     }
+
+    [Fact]
+    public async Task Engine_DeliversHumanGuidanceToCodingAgent_AfterResumeFromEscalation()
+    {
+        var store = new JsonFileWorkItemStore(_tempRoot);
+        var item = WorkItemContext.Create("WI-303", "Resume guidance delivery", maxAttempts: 1);
+        item.SubmitForSpecApproval("docs/specs/wi-303.md", "docs/adr/007.md");
+        item.ApproveSpec();
+        await store.SaveAsync(item);
+
+        var recordingAgent = new RecordingCodingAgent(["src/Parser.cs"]);
+
+        // First loop escalates after 1 failure
+        var failingEngine = new WorkflowEngine(
+            store,
+            recordingAgent,
+            new SimulatedBuildVerifier([VerificationResult.Failure("MSB1011: multiple project files")]));
+
+        var escalated = await failingEngine.RunAutonomousLoopAsync("WI-303");
+        Assert.Equal(WorkItemState.EscalatedToHuman, escalated.State);
+
+        // Human provides guidance and resumes
+        const string humanGuidance = "Delete obsolete duplicate .csproj and target Repo2Mermaid.slnx.";
+        escalated.ResumeFromEscalation(humanGuidance, returnToSpecApproval: false, actor: "carlos");
+        await store.SaveAsync(escalated);
+
+        var resumedEngine = new WorkflowEngine(store, recordingAgent, new SimulatedBuildVerifier([]));
+        var completed = await resumedEngine.RunAutonomousLoopAsync("WI-303");
+
+        Assert.Equal(WorkItemState.AwaitingAcceptance, completed.State);
+        Assert.Equal(2, recordingAgent.ReceivedRequests.Count);
+        Assert.Equal(humanGuidance, recordingAgent.ReceivedRequests[1].PreviousFailureSummary);
+    }
+
+    [Fact]
+    public async Task Engine_EnrichesAcceptanceEvidenceDiffSummary_WithCodingAgentModifiedFiles()
+    {
+        var store = new JsonFileWorkItemStore(_tempRoot);
+        var item = WorkItemContext.Create("WI-304", "Enrich diff summary");
+        item.SubmitForSpecApproval("docs/specs/wi-304.md", "docs/adr/007.md");
+        item.ApproveSpec();
+        await store.SaveAsync(item);
+
+        var agent = new RecordingCodingAgent(["tests/ParserTests.cs", "src/Parser.cs"]);
+        var engine = new WorkflowEngine(store, agent, new SimulatedBuildVerifier([]));
+
+        var result = await engine.RunAutonomousLoopAsync("WI-304");
+
+        Assert.Equal(WorkItemState.AwaitingAcceptance, result.State);
+        Assert.NotNull(result.Evidence);
+        Assert.Contains("Modified 2 file(s): src/Parser.cs, tests/ParserTests.cs", result.Evidence.DiffSummary);
+    }
+
+    private sealed class RecordingCodingAgent(IReadOnlyList<string> modifiedFiles) : ICodingAgent
+    {
+        public List<AgentExecutionRequest> ReceivedRequests { get; } = [];
+
+        public Task<AgentExecutionResult> ExecuteAsync(
+            AgentExecutionRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            ReceivedRequests.Add(request);
+            return Task.FromResult(new AgentExecutionResult(
+                Succeeded: true,
+                StopReason: AgentStopReason.Completed,
+                Summary: "Applied changes.",
+                ModifiedFiles: modifiedFiles,
+                IterationsUsed: 1));
+        }
+    }
 }

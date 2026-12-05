@@ -26,6 +26,8 @@ public sealed class WorkflowEngine
         var context = await _store.LoadAsync(workItemId, cancellationToken)
             ?? throw new KeyNotFoundException($"Work item '{workItemId}' was not found in store.");
 
+        var accumulatedModifiedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         while (context.CanRunAutonomousStep)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -39,6 +41,18 @@ public sealed class WorkflowEngine
 
                 var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+
+                if (agentResult.ModifiedFiles is { Count: > 0 })
+                {
+                    foreach (var modifiedFile in agentResult.ModifiedFiles)
+                    {
+                        if (!string.IsNullOrWhiteSpace(modifiedFile))
+                        {
+                            accumulatedModifiedFiles.Add(modifiedFile.Trim());
+                        }
+                    }
+                }
+
                 context.BeginVerification(actor: "orchestrator");
 
                 if (!agentResult.Succeeded)
@@ -60,7 +74,8 @@ public sealed class WorkflowEngine
 
                 if (verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true })
                 {
-                    context.RecordVerificationSuccess(verification.Evidence, actor: "orchestrator");
+                    var evidence = EnrichDiffSummary(verification.Evidence, accumulatedModifiedFiles);
+                    context.RecordVerificationSuccess(evidence, actor: "orchestrator");
                 }
                 else
                 {
@@ -76,5 +91,30 @@ public sealed class WorkflowEngine
         }
 
         return context;
+    }
+
+    private static AcceptanceEvidence EnrichDiffSummary(
+        AcceptanceEvidence evidence,
+        HashSet<string> modifiedFiles)
+    {
+        if (modifiedFiles.Count == 0)
+        {
+            return evidence;
+        }
+
+        var ordered = modifiedFiles
+            .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var modifiedNote = $"Modified {ordered.Length} file(s): {string.Join(", ", ordered)}";
+        if (evidence.DiffSummary.Contains(modifiedNote, StringComparison.OrdinalIgnoreCase))
+        {
+            return evidence;
+        }
+
+        return evidence with
+        {
+            DiffSummary = $"{evidence.DiffSummary} | {modifiedNote}"
+        };
     }
 }

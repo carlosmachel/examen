@@ -131,8 +131,8 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
         Assert.Equal(105, result.TokenUsage.OutputTokens);
         Assert.Equal(735, result.TokenUsage.TotalTokens);
 
-        // Verify strictly 4 ACI tools exposed (no shell, no build, no test).
-        Assert.Equal(["edit_file", "list_files", "read_file", "write_file"], observedToolNames);
+        // Verify strictly 5 ACI file tools exposed (no shell, no build, no test).
+        Assert.Equal(["delete_file", "edit_file", "list_files", "read_file", "write_file"], observedToolNames);
 
         // Verify previous failure summary was propagated to the prompt.
         Assert.NotNull(observedInitialPrompt);
@@ -289,6 +289,71 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
         Assert.Equal(2, seenPrompts.Count);
         Assert.Contains("Expected v2 in app.txt", seenPrompts[1]);
         Assert.Equal("v2", await File.ReadAllTextAsync(Path.Combine(_workspaceRoot, "app.txt")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_InjectsSpecAndAdrContentIntoPrompt_AndReportsLiveProgressEvents()
+    {
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "docs", "specs"));
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "docs", "adr"));
+        File.WriteAllText(
+            Path.Combine(_workspaceRoot, "docs", "specs", "sample.md"),
+            "# Spec: Real Feature\nMust parse XML .slnx files and emit Mermaid flowchart.");
+        File.WriteAllText(
+            Path.Combine(_workspaceRoot, "docs", "adr", "003-native-coding-agent-and-aci.md"),
+            "# ADR: XML Parser\nUse System.Xml.Linq.XDocument without external dependencies.");
+        File.WriteAllText(Path.Combine(_workspaceRoot, "Obsolete.txt"), "remove me");
+
+        string? capturedPrompt = null;
+        string? capturedInstructions = null;
+        var reportedStatuses = new List<string>();
+        var progress = new SyncProgress(reportedStatuses.Add);
+
+        var fakeClient = new ScriptedFakeChatClient(
+        [
+            (messages, options, _) =>
+            {
+                capturedInstructions = options?.Instructions;
+                capturedPrompt = string.Join("\n", messages.Select(m => m.Text));
+                var deleteCall = new FunctionCallContent(
+                    "del-1",
+                    "delete_file",
+                    new Dictionary<string, object?> { ["relativePath"] = "Obsolete.txt" });
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [deleteCall])));
+            },
+            (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Cleaned up Obsolete.txt.")))
+        ]);
+
+        var agent = new NativeLlmCodingAgent(
+            fakeClient,
+            new SafePathGuard(_workspaceRoot),
+            new NativeCodingAgentOptions(),
+            progress);
+
+        var item = CreateImplementingWorkItem("WI-GROUNDED-01");
+        var result = await agent.ExecuteAsync(new AgentExecutionRequest(item, AttemptNumber: 1));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("=== SPEC (docs/specs/sample.md) ===", capturedPrompt);
+        Assert.Contains("Must parse XML .slnx files", capturedPrompt);
+        Assert.Contains("=== ADR (docs/adr/003-native-coding-agent-and-aci.md) ===", capturedPrompt);
+        Assert.Contains("Use System.Xml.Linq.XDocument", capturedPrompt);
+        Assert.NotNull(capturedInstructions);
+        Assert.Contains("delete_file", capturedInstructions);
+        Assert.Contains("NEVER leave stubs", capturedInstructions);
+        Assert.Contains("TargetFramework", capturedInstructions);
+
+        Assert.False(File.Exists(Path.Combine(_workspaceRoot, "Obsolete.txt")));
+        Assert.Equal(["Obsolete.txt"], result.ModifiedFiles);
+
+        Assert.Contains(reportedStatuses, s => s.Contains("Thinking", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(reportedStatuses, s => s.Contains("Deleting Obsolete.txt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class SyncProgress(Action<string> onReport) : IProgress<string>
+    {
+        public void Report(string value) => onReport(value);
     }
 
     private static WorkItemContext CreateImplementingWorkItem(string id)

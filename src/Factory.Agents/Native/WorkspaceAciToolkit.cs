@@ -23,15 +23,18 @@ public sealed class WorkspaceAciToolkit
 
     private readonly IWorkspacePathGuard _pathGuard;
     private readonly NativeCodingAgentOptions _options;
+    private readonly IProgress<string>? _progress;
     private readonly Lock _modifiedLock = new();
     private readonly HashSet<string> _modifiedFiles = new(StringComparer.OrdinalIgnoreCase);
 
     public WorkspaceAciToolkit(
         IWorkspacePathGuard pathGuard,
-        NativeCodingAgentOptions? options = null)
+        NativeCodingAgentOptions? options = null,
+        IProgress<string>? progress = null)
     {
         _pathGuard = pathGuard ?? throw new ArgumentNullException(nameof(pathGuard));
         _options = options ?? new NativeCodingAgentOptions();
+        _progress = progress;
     }
 
     public IReadOnlyList<AIFunction> CreateReadOnlyTools() =>
@@ -56,7 +59,11 @@ public sealed class WorkspaceAciToolkit
         AIFunctionFactory.Create(
             EditFile,
             name: "edit_file",
-            description: "Replace a single exact occurrence of oldText with newText in an existing workspace text file.")
+            description: "Replace a single exact occurrence of oldText with newText in an existing workspace text file."),
+        AIFunctionFactory.Create(
+            DeleteFile,
+            name: "delete_file",
+            description: "Delete a single existing file inside the workspace (blocks .git, bin, obj, directories, and paths outside workspace).")
     ];
 
     public IReadOnlyList<string> GetModifiedFiles()
@@ -76,6 +83,7 @@ public sealed class WorkspaceAciToolkit
         string? pattern = null)
     {
         var input = string.IsNullOrWhiteSpace(relativePath) ? "." : relativePath.Trim();
+        _progress?.Report($"Listing {input}...");
 
         string resolvedDir;
         try
@@ -201,6 +209,8 @@ public sealed class WorkspaceAciToolkit
         [Description("Optional 1-based inclusive end line.")]
         int? endLine = null)
     {
+        _progress?.Report($"Reading {relativePath?.Trim()}...");
+
         if (!TryResolveSafeFilePath(relativePath, out var fullPath, out var error))
         {
             return error!;
@@ -329,6 +339,8 @@ public sealed class WorkspaceAciToolkit
             return "ERROR [INVALID_ARGUMENT]: 'content' must not be null.";
         }
 
+        _progress?.Report($"Writing {relativePath?.Trim()}...");
+
         if (!TryResolveSafeFilePath(relativePath, out var fullPath, out var error))
         {
             return error!;
@@ -382,6 +394,8 @@ public sealed class WorkspaceAciToolkit
         {
             return "ERROR [INVALID_ARGUMENT]: 'newText' must not be null.";
         }
+
+        _progress?.Report($"Editing {relativePath?.Trim()}...");
 
         if (!TryResolveSafeFilePath(relativePath, out var fullPath, out var error))
         {
@@ -449,7 +463,42 @@ public sealed class WorkspaceAciToolkit
         return $"OK: Replaced 1 occurrence in '{normalizedRelative}' (line {lineNumber}).";
     }
 
-    private bool TryResolveSafeFilePath(string relativePath, out string fullPath, out string? error)
+    public string DeleteFile(
+        [Description("File path relative to workspace root to delete.")]
+        string relativePath)
+    {
+        _progress?.Report($"Deleting {relativePath?.Trim()}...");
+
+        if (!TryResolveSafeFilePath(relativePath, out var fullPath, out var error))
+        {
+            return error!;
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            return $"ERROR [IS_DIRECTORY]: '{relativePath}' is a directory. 'delete_file' can only delete individual files.";
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            return $"ERROR [NOT_FOUND]: File '{relativePath}' does not exist.";
+        }
+
+        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
+        try
+        {
+            File.Delete(fullPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"ERROR [IO_ERROR]: Could not delete '{normalizedRelative}': {ex.Message}";
+        }
+
+        RecordModifiedFile(normalizedRelative);
+        return $"OK: Deleted '{normalizedRelative}'.";
+    }
+
+    private bool TryResolveSafeFilePath(string? relativePath, out string fullPath, out string? error)
     {
         fullPath = string.Empty;
         error = null;

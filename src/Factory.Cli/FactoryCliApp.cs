@@ -84,7 +84,7 @@ public sealed class FactoryCliApp
                 "init" => await ExecuteInitAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "approve-spec" => await ExecuteApproveSpecAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "run" => await ExecuteRunAsync(command, stdout, stderr, cancellationToken).ConfigureAwait(false),
-                "status" => await ExecuteStatusAsync(command, stdout, cancellationToken).ConfigureAwait(false),
+                "status" => await ExecuteStatusAsync(command, stdout, stderr, cancellationToken).ConfigureAwait(false),
                 "accept" => await ExecuteAcceptAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "request-changes" => await ExecuteRequestChangesAsync(command, stdout, cancellationToken).ConfigureAwait(false),
                 "resume" => await ExecuteResumeAsync(command, stdout, cancellationToken).ConfigureAwait(false),
@@ -185,14 +185,15 @@ public sealed class FactoryCliApp
 
         EnsureArtifactsCanBeWritten(specFullPath, specRelPath, adrFullPath, adrRelPath, force);
 
-        var (grillAgent, ownedChatClient) = CreateGrillAgent(useStub, workspaceGuard, maxIterations, timeoutSeconds);
+        var renderer = new CliConsoleRenderer(stdout, stderr);
+        var (grillAgentFactory, ownedChatClient) = CreateGrillAgentFactory(useStub, workspaceGuard, maxIterations, timeoutSeconds);
         try
         {
-            await stdout.WriteLineAsync($"Starting interactive grill session for '{id}' ({title}).").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Mode: {(useStub ? "stub" : "native-llm")} | MaxRounds: {maxRounds}").ConfigureAwait(false);
+            await renderer.WriteGrillSessionHeaderAsync("Grill Session", id, title, useStub, maxRounds).ConfigureAwait(false);
 
             var loopOutcome = await RunInteractiveGrillLoopAsync(
-                grillAgent,
+                grillAgentFactory,
+                renderer,
                 id,
                 title,
                 idea,
@@ -230,13 +231,14 @@ public sealed class FactoryCliApp
             item.SubmitForSpecApproval(normalizedSpecRel, normalizedAdrRel, actor);
             await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
-            await stdout.WriteLineAsync().ConfigureAwait(false);
-            await stdout.WriteLineAsync($"Grill completed for '{item.Id}' -> State: '{item.State}' (HITL 1).").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Summary:  {finalDraft.Summary}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Spec:     {specFullPath}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  ADR:      {adrFullPath}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  StateDir: {planes.WorkItemsDirectory}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"Next step: review Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+            await renderer.WriteGrillCompletionAsync(
+                "Grill completed",
+                item,
+                finalDraft.Summary,
+                specFullPath,
+                adrFullPath,
+                planes,
+                $"Next step: review Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
 
             return CliExitCodes.Success;
         }
@@ -306,14 +308,15 @@ public sealed class FactoryCliApp
         var existingSpecMarkdown = await File.ReadAllTextAsync(specFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
         var existingAdrMarkdown = await File.ReadAllTextAsync(adrFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
-        var (grillAgent, ownedChatClient) = CreateGrillAgent(useStub, workspaceGuard, maxIterations, timeoutSeconds);
+        var renderer = new CliConsoleRenderer(stdout, stderr);
+        var (grillAgentFactory, ownedChatClient) = CreateGrillAgentFactory(useStub, workspaceGuard, maxIterations, timeoutSeconds);
         try
         {
-            await stdout.WriteLineAsync($"Starting interactive spec revision for '{item.Id}' ({item.Title}).").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Mode: {(useStub ? "stub" : "native-llm")} | MaxRounds: {maxRounds}").ConfigureAwait(false);
+            await renderer.WriteGrillSessionHeaderAsync("Spec Revision", item.Id, item.Title, useStub, maxRounds).ConfigureAwait(false);
 
             var loopOutcome = await RunInteractiveGrillLoopAsync(
-                grillAgent,
+                grillAgentFactory,
+                renderer,
                 item.Id,
                 item.Title,
                 initialIdea: item.Title,
@@ -349,13 +352,14 @@ public sealed class FactoryCliApp
             item.SubmitForSpecApproval(normalizedSpecRel, normalizedAdrRel, actor);
             await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
-            await stdout.WriteLineAsync().ConfigureAwait(false);
-            await stdout.WriteLineAsync($"Spec revision completed for '{item.Id}' -> State: '{item.State}' (HITL 1).").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Summary:  {finalDraft.Summary}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Spec:     {specFullPath}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  ADR:      {adrFullPath}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  StateDir: {planes.WorkItemsDirectory}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"Next step: review revised Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+            await renderer.WriteGrillCompletionAsync(
+                "Spec revision completed",
+                item,
+                finalDraft.Summary,
+                specFullPath,
+                adrFullPath,
+                planes,
+                $"Next step: review revised Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
 
             return CliExitCodes.Success;
         }
@@ -365,7 +369,7 @@ public sealed class FactoryCliApp
         }
     }
 
-    private (IGrillAgent Agent, IChatClient? OwnedChatClient) CreateGrillAgent(
+    private (Func<IProgress<string>?, IGrillAgent> AgentFactory, IChatClient? OwnedChatClient) CreateGrillAgentFactory(
         bool useStub,
         SafePathGuard workspaceGuard,
         int? maxIterations,
@@ -373,7 +377,7 @@ public sealed class FactoryCliApp
     {
         if (useStub)
         {
-            return (new StubGrillAgent(), null);
+            return (_ => new StubGrillAgent(), null);
         }
 
         AzureOpenAiOptions azureOptions;
@@ -393,11 +397,12 @@ public sealed class FactoryCliApp
                 ? TimeSpan.FromSeconds(timeoutSeconds.Value)
                 : null);
 
-        return (new NativeGrillAgent(chatClient, workspaceGuard, grillOptions), chatClient);
+        return (progress => new NativeGrillAgent(chatClient, workspaceGuard, grillOptions, progress), chatClient);
     }
 
     private async Task<(int ExitCode, GrillDraft? Draft)> RunInteractiveGrillLoopAsync(
-        IGrillAgent grillAgent,
+        Func<IProgress<string>?, IGrillAgent> grillAgentFactory,
+        CliConsoleRenderer renderer,
         string id,
         string title,
         string initialIdea,
@@ -434,14 +439,18 @@ public sealed class FactoryCliApp
             GrillTurnResult turn;
             if (useStub)
             {
-                turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
+                var stubAgent = grillAgentFactory(null);
+                turn = await stubAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                await using (CliProgressIndicator.Start(stderr, "Waiting for model...", _progressInterval, cancellationToken))
-                {
-                    turn = await grillAgent.RunTurnAsync(request, cancellationToken).ConfigureAwait(false);
-                }
+                turn = await CliProgressIndicator.RunAsync(
+                    stderr,
+                    "Waiting for model...",
+                    _progressInterval,
+                    renderer.IsInteractive,
+                    progress => grillAgentFactory(progress).RunTurnAsync(request, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
 
             if (turn.Status == GrillTurnStatus.Cancelled)
@@ -475,14 +484,7 @@ public sealed class FactoryCliApp
                 return (CliExitCodes.UnexpectedError, null);
             }
 
-            await stdout.WriteLineAsync().ConfigureAwait(false);
-            await stdout.WriteLineAsync($"--- Grill Round {round}/{maxRounds} ---").ConfigureAwait(false);
-            for (var i = 0; i < turn.Questions.Count; i++)
-            {
-                await stdout.WriteLineAsync($"  {i + 1}. {turn.Questions[i]}").ConfigureAwait(false);
-            }
-
-            await stdout.WriteLineAsync("Answer (or '/done' to finalize now, '/cancel' to abort):").ConfigureAwait(false);
+            await renderer.WriteGrillRoundQuestionsAsync(round, maxRounds, turn.Questions).ConfigureAwait(false);
             var answer = await inputReader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
 
             if (answer is null || string.Equals(answer.Trim(), "/cancel", StringComparison.OrdinalIgnoreCase))
@@ -713,13 +715,26 @@ public sealed class FactoryCliApp
         var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
         _ = await LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
+        var renderer = new CliConsoleRenderer(stdout, stderr);
         IChatClient? ownedChatClient = null;
         try
         {
-            ICodingAgent codingAgent;
+            var verificationOptions = new ProcessVerificationOptions(
+                workspaceRoot: planes.WorkspaceRoot,
+                logDirectory: planes.LogsDirectory,
+                defaultTimeout: verifyTimeoutSeconds.HasValue
+                    ? TimeSpan.FromSeconds(verifyTimeoutSeconds.Value)
+                    : null);
+
+            var verifier = new ProcessBuildVerifier(
+                verificationOptions,
+                defaultTarget: new VerificationTarget(DotNetVerificationAdapter.StackId, "."));
+
+            WorkItemContext result;
             if (useStub)
             {
-                codingAgent = new StubCodingAgent();
+                var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier);
+                result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -741,60 +756,27 @@ public sealed class FactoryCliApp
                         ? TimeSpan.FromSeconds(agentTimeoutSeconds.Value)
                         : null);
 
-                codingAgent = new NativeLlmCodingAgent(
-                    ownedChatClient,
-                    new SafePathGuard(planes.WorkspaceRoot),
-                    agentOptions);
-            }
+                var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
 
-            var verificationOptions = new ProcessVerificationOptions(
-                workspaceRoot: planes.WorkspaceRoot,
-                logDirectory: planes.LogsDirectory,
-                defaultTimeout: verifyTimeoutSeconds.HasValue
-                    ? TimeSpan.FromSeconds(verifyTimeoutSeconds.Value)
-                    : null);
-
-            var verifier = new ProcessBuildVerifier(
-                verificationOptions,
-                defaultTarget: new VerificationTarget(DotNetVerificationAdapter.StackId, "."));
-
-            var engine = new WorkflowEngine(store, codingAgent, verifier);
-            WorkItemContext result;
-            if (useStub)
-            {
-                result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                await using (CliProgressIndicator.Start(stderr, "Waiting for model...", _progressInterval, cancellationToken))
-                {
-                    result = await engine.RunAutonomousLoopAsync(id, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            await stdout.WriteLineAsync($"Run finished for '{result.Id}'.").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  State:    {result.State}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  Attempts: {result.AttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
-
-            if (result.Evidence is not null)
-            {
-                await stdout.WriteLineAsync($"  Evidence: Build={result.Evidence.BuildSucceeded}, Tests={result.Evidence.TestsSucceeded}, Sufficient={result.Evidence.IsSufficientForAcceptance}")
-                    .ConfigureAwait(false);
-                if (result.Evidence.VerificationSteps is { Count: > 0 })
-                {
-                    foreach (var step in result.Evidence.VerificationSteps)
+                result = await CliProgressIndicator.RunAsync(
+                    stderr,
+                    "Waiting for model...",
+                    _progressInterval,
+                    renderer.IsInteractive,
+                    progress =>
                     {
-                        await stdout.WriteLineAsync($"    - [{step.StepName}] Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={step.LogFilePath ?? "(none)"}")
-                            .ConfigureAwait(false);
-                    }
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(result.LastFailureReason))
-            {
-                await stdout.WriteLineAsync($"  LastFailureReason: {result.LastFailureReason}").ConfigureAwait(false);
+                        var codingAgent = new NativeLlmCodingAgent(
+                            ownedChatClient,
+                            workspaceGuard,
+                            agentOptions,
+                            progress);
+                        var engine = new WorkflowEngine(store, codingAgent, verifier);
+                        return engine.RunAutonomousLoopAsync(id, cancellationToken);
+                    },
+                    cancellationToken).ConfigureAwait(false);
             }
 
+            await renderer.WriteRunSummaryAsync(result, useStub).ConfigureAwait(false);
             return CliExitCodes.Success;
         }
         finally
@@ -806,6 +788,7 @@ public sealed class FactoryCliApp
     private async Task<int> ExecuteStatusAsync(
         ParsedCommand command,
         TextWriter stdout,
+        TextWriter stderr,
         CancellationToken cancellationToken)
     {
         command.EnsureOnlyAllowed(["state-dir", "id"]);
@@ -816,37 +799,8 @@ public sealed class FactoryCliApp
         var store = CreateStateOnlyStore(stateDir);
         var item = await LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
-        await stdout.WriteLineAsync($"WorkItem: {item.Id} - {item.Title}").ConfigureAwait(false);
-        await stdout.WriteLineAsync($"State:    {item.State}").ConfigureAwait(false);
-        await stdout.WriteLineAsync($"Attempts: {item.AttemptCount}/{item.MaxAttempts}").ConfigureAwait(false);
-        await stdout.WriteLineAsync($"SpecPath: {item.SpecPath ?? "(none)"}").ConfigureAwait(false);
-        await stdout.WriteLineAsync($"AdrPath:  {item.AdrPath ?? "(none)"}").ConfigureAwait(false);
-        await stdout.WriteLineAsync($"Targets:  {(item.VerificationTargets.Count == 0 ? "(default)" : string.Join(", ", item.VerificationTargets.Select(t => $"{t.DisplayLabel} ({t.Stack}:{t.WorkingDirectory})")))}")
-            .ConfigureAwait(false);
-
-        if (!string.IsNullOrWhiteSpace(item.LastFailureReason))
-        {
-            await stdout.WriteLineAsync($"LastFailureReason: {item.LastFailureReason}").ConfigureAwait(false);
-        }
-
-        if (item.Evidence is not null)
-        {
-            await stdout.WriteLineAsync($"AcceptanceEvidence (CollectedAtUtc={item.Evidence.CollectedAtUtc:O}):").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  BuildSucceeded: {item.Evidence.BuildSucceeded}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  TestsSucceeded: {item.Evidence.TestsSucceeded}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  DiffSummary:    {item.Evidence.DiffSummary}").ConfigureAwait(false);
-            await stdout.WriteLineAsync($"  ExecutionOutput: {item.Evidence.ExecutionOutput}").ConfigureAwait(false);
-            if (item.Evidence.VerificationSteps is { Count: > 0 })
-            {
-                await stdout.WriteLineAsync("  VerificationSteps:").ConfigureAwait(false);
-                foreach (var step in item.Evidence.VerificationSteps)
-                {
-                    await stdout.WriteLineAsync($"    - {step.StepName}: Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={step.LogFilePath ?? "(none)"}")
-                        .ConfigureAwait(false);
-                }
-            }
-        }
-
+        var renderer = new CliConsoleRenderer(stdout, stderr);
+        await renderer.WriteStatusAsync(item).ConfigureAwait(false);
         return CliExitCodes.Success;
     }
 
@@ -1005,6 +959,7 @@ public sealed class FactoryCliApp
         stdout.WriteLine($"  {AzureOpenAiOptions.EndpointEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.DeploymentNameEnvVar}");
         stdout.WriteLine($"  {AzureOpenAiOptions.ApiKeyEnvVar} (optional; defaults to DefaultAzureCredential)");
+        stdout.WriteLine($"  {AzureOpenAiOptions.ApiModeEnvVar} (optional: 'chat' | 'responses'; default 'chat')");
     }
 
     private sealed class AzureOpenAiConfigurationException : InvalidOperationException

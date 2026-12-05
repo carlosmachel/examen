@@ -35,13 +35,17 @@ public sealed class WorkspaceAciToolkitTests : IDisposable
     }
 
     [Fact]
-    public void CreateTools_ExposesExactlyFourFileTools_AndNoShellOrBuildTools()
+    public void CreateTools_ExposesExactlyFiveFileTools_AndReadOnlyExposesStrictlyTwo()
     {
         var toolkit = CreateToolkit();
         var tools = toolkit.CreateTools();
+        var readOnlyTools = toolkit.CreateReadOnlyTools();
 
         var names = tools.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        Assert.Equal(["edit_file", "list_files", "read_file", "write_file"], names);
+        var readOnlyNames = readOnlyTools.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(["delete_file", "edit_file", "list_files", "read_file", "write_file"], names);
+        Assert.Equal(["list_files", "read_file"], readOnlyNames);
     }
 
     [Fact]
@@ -214,6 +218,52 @@ public sealed class WorkspaceAciToolkitTests : IDisposable
         var oversizedEdit = toolkit.EditFile("small.txt", "hello", new string('B', 300));
         Assert.Contains("ERROR [SIZE_LIMIT_EXCEEDED]", oversizedEdit);
         Assert.Equal("hello", File.ReadAllText(Path.Combine(_workspaceRoot, "small.txt")));
+    }
+
+    [Fact]
+    public void DeleteFile_DeletesValidWorkspaceFile_TracksModifiedFiles_AndBlocksForbiddenOrDirectoryTargets()
+    {
+        var obsoletePath = Path.Combine(_workspaceRoot, "src", "Obsolete.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(obsoletePath)!);
+        File.WriteAllText(obsoletePath, "<Project />");
+
+        var gitConfig = Path.Combine(_workspaceRoot, ".git", "config");
+        Directory.CreateDirectory(Path.GetDirectoryName(gitConfig)!);
+        File.WriteAllText(gitConfig, "[core]");
+
+        var outsideFile = Path.Combine(_outsideRoot, "do-not-delete.txt");
+        File.WriteAllText(outsideFile, "keep");
+
+        var toolkit = CreateToolkit();
+
+        // Valid deletion inside workspace
+        var deleted = toolkit.DeleteFile("src/Obsolete.csproj");
+        Assert.StartsWith("OK: Deleted 'src/Obsolete.csproj'", deleted);
+        Assert.False(File.Exists(obsoletePath));
+        Assert.Equal(["src/Obsolete.csproj"], toolkit.GetModifiedFiles());
+
+        // Missing file
+        Assert.Contains("ERROR [NOT_FOUND]", toolkit.DeleteFile("src/Obsolete.csproj"));
+
+        // Directory blocked
+        Assert.Contains("ERROR [IS_DIRECTORY]", toolkit.DeleteFile("src"));
+
+        // Blocked internal directory (.git)
+        Assert.Contains("ERROR [BLOCKED_PATH]", toolkit.DeleteFile(".git/config"));
+        Assert.True(File.Exists(gitConfig));
+
+        // Path traversal blocked
+        Assert.Contains("ERROR [PATH_VIOLATION]", toolkit.DeleteFile("../outside/do-not-delete.txt"));
+        Assert.True(File.Exists(outsideFile));
+
+        // Symlink escape blocked (Unix)
+        if (!OperatingSystem.IsWindows())
+        {
+            var escapeLink = Path.Combine(_workspaceRoot, "escape-link.txt");
+            File.CreateSymbolicLink(escapeLink, outsideFile);
+            Assert.Contains("ERROR [PATH_VIOLATION]", toolkit.DeleteFile("escape-link.txt"));
+            Assert.True(File.Exists(outsideFile));
+        }
     }
 
     private WorkspaceAciToolkit CreateToolkit(NativeCodingAgentOptions? options = null)

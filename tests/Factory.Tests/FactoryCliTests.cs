@@ -398,6 +398,77 @@ public sealed class FactoryCliTests : IDisposable
     }
 
     [Fact]
+    public async Task AzureOpenAiOptions_AndFactory_SupportChatAndResponsesApiModes_AndRejectInvalidMode()
+    {
+        // Default mode -> ChatCompletions
+        var defaultOpts = AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
+            _ => null
+        });
+        Assert.Equal(AzureOpenAiApiMode.ChatCompletions, defaultOpts.ApiMode);
+
+        // Explicit 'chat-completions'
+        var chatOpts = AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
+            AzureOpenAiOptions.ApiModeEnvVar => "chat-completions",
+            _ => null
+        });
+        Assert.Equal(AzureOpenAiApiMode.ChatCompletions, chatOpts.ApiMode);
+
+        // Explicit 'responses'
+        var responsesOpts = AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-6-astra",
+            AzureOpenAiOptions.ApiKeyEnvVar => "test-api-key",
+            AzureOpenAiOptions.ApiModeEnvVar => "responses",
+            _ => null
+        });
+        Assert.Equal(AzureOpenAiApiMode.Responses, responsesOpts.ApiMode);
+
+        // Factory constructs IChatClient cleanly for both modes (API key and DefaultAzureCredential)
+        using var chatClient = AzureOpenAiChatClientFactory.Create(chatOpts with { ApiKey = "test-api-key" });
+        using var responsesClientWithKey = AzureOpenAiChatClientFactory.Create(responsesOpts);
+        using var responsesClientWithEntra = AzureOpenAiChatClientFactory.Create(responsesOpts with { ApiKey = null });
+        Assert.NotNull(chatClient);
+        Assert.NotNull(responsesClientWithKey);
+        Assert.NotNull(responsesClientWithEntra);
+
+        // Invalid API mode -> InvalidOperationException + CLI ConfigurationError
+        Assert.Throws<InvalidOperationException>(() => AzureOpenAiOptions.FromEnvironment(key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-6-astra",
+            AzureOpenAiOptions.ApiModeEnvVar => "assistants-v99",
+            _ => null
+        }));
+
+        var app = new FactoryCliApp(getEnvironmentVariable: key => key switch
+        {
+            AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
+            AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-6-astra",
+            AzureOpenAiOptions.ApiModeEnvVar => "invalid-mode",
+            _ => null
+        });
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-BAD-MODE", "--title", "Bad API mode", "--spec", "spec.md", "--adr", "adr.md")).ExitCode);
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app, "approve-spec", "--state-dir", _stateDir, "--id", "WI-BAD-MODE")).ExitCode);
+
+        var (runCode, _, runErr) = await InvokeAsync(
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-BAD-MODE");
+        Assert.Equal(CliExitCodes.ConfigurationError, runCode);
+        Assert.Contains(AzureOpenAiOptions.ApiModeEnvVar, runErr);
+    }
+
+    [Fact]
     public async Task Cli_Init_DuplicateWorkItemId_ReturnsDomainStateError()
     {
         var app = new FactoryCliApp();

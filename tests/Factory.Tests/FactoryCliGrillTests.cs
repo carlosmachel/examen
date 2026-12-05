@@ -590,6 +590,23 @@ public sealed class FactoryCliGrillTests : IDisposable
         Assert.Equal(CliExitCodes.Success, code);
         Assert.Contains("[progress] Waiting for model...", stderr);
         Assert.DoesNotContain("[progress]", stdout);
+        Assert.DoesNotContain("\u001b[", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CliProgressIndicator_UpdatesLiveStatusViaIProgress_OnStderrOnly()
+    {
+        using var stderr = new StringWriter();
+
+        await using (var indicator = CliProgressIndicator.Start(stderr, "Waiting for model...", TimeSpan.FromMilliseconds(35)))
+        {
+            ((IProgress<string>)indicator).Report("Reading docs/specs/wi-r2m-01.md...");
+            await Task.Delay(120);
+        }
+
+        var output = stderr.ToString();
+        Assert.Contains("[progress] Reading docs/specs/wi-r2m-01.md...", output);
+        Assert.DoesNotContain("\u001b[", output, StringComparison.Ordinal);
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(
