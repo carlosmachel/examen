@@ -3,6 +3,7 @@ using Factory.Cli;
 using Factory.Core.Domain;
 using Factory.Infrastructure.Persistence;
 using Microsoft.Extensions.AI;
+using Spectre.Console;
 
 namespace Factory.Tests;
 
@@ -466,6 +467,83 @@ public sealed class FactoryCliTests : IDisposable
             app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-BAD-MODE");
         Assert.Equal(CliExitCodes.ConfigurationError, runCode);
         Assert.Contains(AzureOpenAiOptions.ApiModeEnvVar, runErr);
+    }
+
+    [Fact]
+    public async Task CliConsoleRenderer_AnsiMode_EscapesStepBracketsAndDynamicMarkupSafely()
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var ansiConsole = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Ansi = AnsiSupport.No,
+            ColorSystem = ColorSystemSupport.NoColors,
+            Interactive = InteractionSupport.No,
+            Out = new AnsiConsoleOutput(stdout)
+        });
+
+        var renderer = new CliConsoleRenderer(stdout, stderr, ansiConsole);
+
+        var item = WorkItemContext.Create(
+            "WI-ANSI-01",
+            "Render [brackets] safely",
+            verificationTargets: [new VerificationTarget("dotnet", ".", Label: "app[core]")]);
+        item.SubmitForSpecApproval("docs/specs/wi-ansi.md", "docs/adr/wi-ansi.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+
+        var steps = new[]
+        {
+            new VerificationStepResult(
+                StepName: "build",
+                CommandHeader: "dotnet build --nologo",
+                Succeeded: true,
+                ExitCode: 0,
+                TimedOut: false,
+                Duration: TimeSpan.FromSeconds(1.23),
+                Summary: "[build] SUCCEEDED (exit=0) [ok]",
+                LogFilePath: "/tmp/logs/[build]-001.log"),
+            new VerificationStepResult(
+                StepName: "test",
+                CommandHeader: "dotnet test --no-build --nologo",
+                Succeeded: true,
+                ExitCode: 0,
+                TimedOut: false,
+                Duration: TimeSpan.FromSeconds(2.34),
+                Summary: "[test] SUCCEEDED (exit=0) [all green]",
+                LogFilePath: "/tmp/logs/[test]-002.log")
+        };
+
+        var evidence = new AcceptanceEvidence(
+            BuildSucceeded: true,
+            TestsSucceeded: true,
+            DiffSummary: "Verified [repo] | Modified 2 file(s): src/[App].cs, tests/[App]Tests.cs",
+            ExecutionOutput: "[build] OK; [test] OK",
+            CollectedAtUtc: DateTimeOffset.UtcNow,
+            VerificationSteps: steps,
+            VerifiedTargets: ["app[core]"]);
+
+        item.RecordVerificationSuccess(evidence);
+
+        await renderer.WriteRunSummaryAsync(item, useStub: false);
+        await renderer.WriteStatusAsync(item);
+        await renderer.WriteGrillSessionHeaderAsync("Grill [Session]", item.Id, item.Title, useStub: false, maxRounds: 8);
+        await renderer.WriteGrillRoundQuestionsAsync(1, 8, ["Use [XML] or [JSON]? (Recomendado)"]);
+        await renderer.WriteGrillCompletionAsync(
+            "Grill [Done]",
+            item,
+            "Consolidated [Spec] and [ADR] cleanly.",
+            "/tmp/repo/docs/specs/[wi].md",
+            "/tmp/repo/docs/adr/[wi].md",
+            new ControlDataPlanePaths("/tmp/repo", "/tmp/state", "/tmp/state/work-items", "/tmp/state/logs"),
+            "Run approve-spec [--id WI-ANSI-01].");
+
+        var rendered = stdout.ToString();
+        Assert.Contains("Step [build]", rendered);
+        Assert.Contains("Step [test]", rendered);
+        Assert.Contains("Verified [repo]", rendered);
+        Assert.Contains("Consolidated [Spec] and [ADR] cleanly.", rendered);
     }
 
     [Fact]

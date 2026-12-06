@@ -13,10 +13,8 @@ internal sealed class CliConsoleRenderer
     private readonly IAnsiConsole? _ansiConsole;
 
     public CliConsoleRenderer(TextWriter stdout, TextWriter stderr)
+        : this(stdout, stderr, ansiConsole: null)
     {
-        _stdout = stdout ?? throw new ArgumentNullException(nameof(stdout));
-        ArgumentNullException.ThrowIfNull(stderr);
-
         IsInteractive = ReferenceEquals(stdout, Console.Out)
             && ReferenceEquals(stderr, Console.Error)
             && !Console.IsOutputRedirected
@@ -32,6 +30,14 @@ internal sealed class CliConsoleRenderer
                 Out = new AnsiConsoleOutput(stdout)
             });
         }
+    }
+
+    internal CliConsoleRenderer(TextWriter stdout, TextWriter stderr, IAnsiConsole? ansiConsole)
+    {
+        _stdout = stdout ?? throw new ArgumentNullException(nameof(stdout));
+        ArgumentNullException.ThrowIfNull(stderr);
+        _ansiConsole = ansiConsole;
+        IsInteractive = ansiConsole is not null;
     }
 
     public bool IsInteractive { get; }
@@ -154,7 +160,7 @@ internal sealed class CliConsoleRenderer
                     foreach (var step in result.Evidence.VerificationSteps)
                     {
                         table.AddRow(
-                            $"[grey]Step [{Markup.Escape(step.StepName)}][/]",
+                            $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
                             $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
                     }
                 }
@@ -241,7 +247,7 @@ internal sealed class CliConsoleRenderer
                     foreach (var step in item.Evidence.VerificationSteps)
                     {
                         table.AddRow(
-                            $"[grey]Step [{Markup.Escape(step.StepName)}][/]",
+                            $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
                             $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
                     }
                 }
