@@ -133,5 +133,28 @@ public sealed class ArchitectureBoundaryTests
                 cliRefs,
                 name => name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
         }
+
+        // Factory.Core and Factory.Orchestrator must also remain free of LLM provider SDK references.
+        foreach (var assembly in new[] { typeof(WorkItemContext).Assembly, typeof(WorkflowEngine).Assembly })
+        {
+            var refs = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+            foreach (var forbidden in forbiddenCliProviderSdks)
+            {
+                Assert.DoesNotContain(
+                    refs,
+                    name => name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        // FactoryCliApp public API must stay decoupled from AzureOpenAiOptions (ADR-008).
+        var cliPublicParameters = typeof(FactoryCliApp)
+            .GetConstructors()
+            .SelectMany(c => c.GetParameters())
+            .Concat(typeof(FactoryCliApp).GetMethods().SelectMany(m => m.GetParameters()));
+
+        foreach (var param in cliPublicParameters)
+        {
+            Assert.DoesNotContain("AzureOpenAiOptions", param.ParameterType.FullName ?? string.Empty, StringComparison.Ordinal);
+        }
     }
 }

@@ -31,12 +31,12 @@ public sealed class FactoryCliApp
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Func<string, string?> _getEnvironmentVariable;
-    private readonly Func<AzureOpenAiOptions, IChatClient> _chatClientFactory;
+    private readonly Func<LlmProviderOptions, IChatClient> _chatClientFactory;
     private readonly TimeSpan _progressInterval;
 
     public FactoryCliApp(
         Func<string, string?>? getEnvironmentVariable = null,
-        Func<AzureOpenAiOptions, IChatClient>? chatClientFactory = null,
+        Func<LlmProviderOptions, IChatClient>? chatClientFactory = null,
         TimeSpan? progressInterval = null)
     {
         var effectiveInterval = progressInterval ?? DefaultProgressInterval;
@@ -46,7 +46,7 @@ public sealed class FactoryCliApp
         }
 
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
-        _chatClientFactory = chatClientFactory ?? AzureOpenAiChatClientFactory.Create;
+        _chatClientFactory = chatClientFactory ?? LlmChatClientRegistry.CreateDefault().Create;
         _progressInterval = effectiveInterval;
     }
 
@@ -107,7 +107,7 @@ public sealed class FactoryCliApp
             await stderr.WriteLineAsync($"[PATH VIOLATION] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.PlaneOrPathViolation;
         }
-        catch (AzureOpenAiConfigurationException ex)
+        catch (LlmConfigurationException ex)
         {
             await stderr.WriteLineAsync($"[CONFIGURATION ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.ConfigurationError;
@@ -380,17 +380,8 @@ public sealed class FactoryCliApp
             return (_ => new StubGrillAgent(), null);
         }
 
-        AzureOpenAiOptions azureOptions;
-        try
-        {
-            azureOptions = AzureOpenAiOptions.FromEnvironment(_getEnvironmentVariable);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new AzureOpenAiConfigurationException(ex.Message, ex);
-        }
-
-        var chatClient = _chatClientFactory(azureOptions);
+        var llmOptions = LlmProviderOptions.FromEnvironment(FactoryAgentRole.Grill, _getEnvironmentVariable);
+        var chatClient = _chatClientFactory(llmOptions);
         var grillOptions = new NativeGrillAgentOptions(
             maxIterationsPerRequest: maxIterations ?? 8,
             executionTimeout: timeoutSeconds.HasValue
@@ -738,17 +729,8 @@ public sealed class FactoryCliApp
             }
             else
             {
-                AzureOpenAiOptions azureOptions;
-                try
-                {
-                    azureOptions = AzureOpenAiOptions.FromEnvironment(_getEnvironmentVariable);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    throw new AzureOpenAiConfigurationException(ex.Message, ex);
-                }
-
-                ownedChatClient = _chatClientFactory(azureOptions);
+                var llmOptions = LlmProviderOptions.FromEnvironment(FactoryAgentRole.Coding, _getEnvironmentVariable);
+                ownedChatClient = _chatClientFactory(llmOptions);
 
                 var agentOptions = new NativeCodingAgentOptions(
                     maxIterationsPerRequest: maxIterations ?? 12,
@@ -956,18 +938,13 @@ public sealed class FactoryCliApp
         stdout.WriteLine("  reject          --state-dir <dir> --id <id> --reason <msg> [--actor <name>]");
         stdout.WriteLine();
         stdout.WriteLine("Environment variables (required for 'grill', 'revise-spec', and 'run' without --stub):");
-        stdout.WriteLine($"  {AzureOpenAiOptions.EndpointEnvVar}");
-        stdout.WriteLine($"  {AzureOpenAiOptions.DeploymentNameEnvVar}");
-        stdout.WriteLine($"  {AzureOpenAiOptions.ApiKeyEnvVar} (optional; defaults to DefaultAzureCredential)");
-        stdout.WriteLine($"  {AzureOpenAiOptions.ApiModeEnvVar} (optional: 'chat' | 'responses'; default 'chat')");
-    }
-
-    private sealed class AzureOpenAiConfigurationException : InvalidOperationException
-    {
-        public AzureOpenAiConfigurationException(string message, Exception innerException)
-            : base(message, innerException)
-        {
-        }
+        stdout.WriteLine($"  {LlmProviderOptions.ProviderEnvVar} ('azure-openai' | 'openai' | 'openai-compatible')");
+        stdout.WriteLine($"  {LlmProviderOptions.ModelEnvVar}");
+        stdout.WriteLine($"  {LlmProviderOptions.EndpointEnvVar} (required for 'azure-openai' and 'openai-compatible'; optional for 'openai')");
+        stdout.WriteLine($"  {LlmProviderOptions.ApiKeyEnvVar} (required for 'openai'; optional for 'azure-openai' and 'openai-compatible')");
+        stdout.WriteLine($"  {LlmProviderOptions.ApiModeEnvVar} (optional: 'chat' | 'responses'; default 'chat')");
+        stdout.WriteLine("  Per-role overrides: FACTORY_GRILL_LLM_*, FACTORY_CODING_LLM_*, FACTORY_REVIEW_LLM_*");
+        stdout.WriteLine("  Legacy compatible:  AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT_NAME, AZURE_OPENAI_API_KEY, AZURE_OPENAI_API_MODE, OPENAI_API_KEY, OPENAI_MODEL");
     }
 
     private sealed class DuplicateWorkItemException : InvalidOperationException

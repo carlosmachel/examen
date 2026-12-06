@@ -177,7 +177,7 @@ public sealed class FactoryCliTests : IDisposable
     {
         CreateBrokenDotNetBuildProject(_workspaceRoot);
 
-        AzureOpenAiOptions? capturedOptions = null;
+        LlmProviderOptions? capturedOptions = null;
         var env = new Dictionary<string, string?>
         {
             [AzureOpenAiOptions.EndpointEnvVar] = "https://example.openai.azure.com/",
@@ -232,9 +232,11 @@ public sealed class FactoryCliTests : IDisposable
         Assert.Contains("State:    AwaitingAcceptance", runOut);
 
         Assert.NotNull(capturedOptions);
+        Assert.Equal(AzureOpenAiChatClientProvider.DefaultProviderId, capturedOptions.Provider);
         Assert.Equal("https://example.openai.azure.com/", capturedOptions.Endpoint);
-        Assert.Equal("gpt-5-mini", capturedOptions.DeploymentName);
+        Assert.Equal("gpt-5-mini", capturedOptions.Model);
         Assert.Equal("fake-test-key", capturedOptions.ApiKey);
+        Assert.Equal(FactoryAgentRole.Coding, capturedOptions.Role);
 
         var fixedCode = await File.ReadAllTextAsync(Path.Combine(_workspaceRoot, "Broken.cs"));
         Assert.Contains("=> 42;", fixedCode);
