@@ -102,6 +102,7 @@ public static class CliArgumentParser
     private static readonly HashSet<string> KnownBooleanFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "stub",
+        "skip-review",
         "return-to-spec",
         "force",
         "help"

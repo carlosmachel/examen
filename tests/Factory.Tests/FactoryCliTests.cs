@@ -201,7 +201,11 @@ public sealed class FactoryCliTests : IDisposable
 
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [editCall])));
             },
-            (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Fixed compile error in Broken.cs.")))
+            (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Fixed compile error in Broken.cs."))),
+            // ADR-009: Review reuses the same IChatClient when Coding and Review resolve identical options.
+            (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(
+                ChatRole.Assistant,
+                """{"summary":"Verified Broken.cs fix.","findings":[]}""")))
         ]);
 
         var app = new FactoryCliApp(

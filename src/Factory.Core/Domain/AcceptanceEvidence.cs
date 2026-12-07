@@ -7,7 +7,8 @@ public sealed record AcceptanceEvidence(
     string ExecutionOutput,
     DateTimeOffset CollectedAtUtc,
     IReadOnlyList<VerificationStepResult>? VerificationSteps = null,
-    IReadOnlyList<string>? VerifiedTargets = null)
+    IReadOnlyList<string>? VerifiedTargets = null,
+    string? ReviewSummary = null)
 {
     public bool IsSufficientForAcceptance =>
         BuildSucceeded

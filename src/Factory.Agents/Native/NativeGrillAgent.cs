@@ -59,11 +59,12 @@ public sealed class NativeGrillAgent : IGrillAgent
         var toolkit = new WorkspaceAciToolkit(_pathGuard, toolkitOptions, _progress);
         var readOnlyTools = toolkit.CreateReadOnlyTools();
 
-        var tracker = new GrillTrackingChatClient(
+        var tracker = new AgentInvocationTrackingChatClient(
             _chatClient,
             _options.MaxIterationsPerRequest,
             _progress,
-            $"round {request.RoundNumber}/{request.MaxRounds}");
+            progressVerb: "Thinking",
+            scopeLabel: $"round {request.RoundNumber}/{request.MaxRounds}");
         var functionInvokingClient = new FunctionInvokingChatClient(tracker)
         {
             MaximumIterationsPerRequest = _options.MaxIterationsPerRequest
@@ -94,25 +95,17 @@ public sealed class NativeGrillAgent : IGrillAgent
 
             if (tracker.HitIterationLimit)
             {
-                return new GrillTurnResult(
-                    Status: GrillTurnStatus.Failed,
-                    Questions: [],
-                    Draft: null,
-                    IterationsUsed: tracker.IterationsUsed,
-                    TokenUsage: tokenUsage,
-                    ErrorMessage: $"Grill agent reached MaximumIterationsPerRequest ({_options.MaxIterationsPerRequest}) without producing a structured response.");
+                return CreateFailedResult(
+                    tracker.IterationsUsed,
+                    tokenUsage,
+                    $"Grill agent reached MaximumIterationsPerRequest ({_options.MaxIterationsPerRequest}) without producing a structured response.");
             }
 
-            return ParseStructuredResponse(
-                response.Text,
-                request,
-                tracker.IterationsUsed,
-                tokenUsage);
+            return ParseStructuredResponse(response.Text, request, tracker.IterationsUsed, tokenUsage);
         }
         catch (OperationCanceledException)
         {
             var tokenUsage = tracker.GetTokenUsage();
-
             if (cancellationToken.IsCancellationRequested)
             {
                 return new GrillTurnResult(
@@ -134,13 +127,10 @@ public sealed class NativeGrillAgent : IGrillAgent
         }
         catch (Exception ex)
         {
-            return new GrillTurnResult(
-                Status: GrillTurnStatus.Failed,
-                Questions: [],
-                Draft: null,
-                IterationsUsed: tracker.IterationsUsed,
-                TokenUsage: tracker.GetTokenUsage(),
-                ErrorMessage: $"Grill agent failed unexpectedly: {ex.Message}");
+            return CreateFailedResult(
+                tracker.IterationsUsed,
+                tracker.GetTokenUsage(),
+                $"Grill agent failed unexpectedly: {ex.Message}");
         }
     }
 
@@ -237,7 +227,7 @@ public sealed class NativeGrillAgent : IGrillAgent
                 "Grill agent returned an empty response instead of the required JSON payload.");
         }
 
-        var jsonPayload = ExtractJsonPayload(rawText);
+        var jsonPayload = StructuredJsonExtractor.ExtractJsonObject(rawText);
         if (string.IsNullOrWhiteSpace(jsonPayload))
         {
             return CreateFailedResult(
@@ -274,7 +264,7 @@ public sealed class NativeGrillAgent : IGrillAgent
                 "Grill agent JSON payload must be a JSON object.");
         }
 
-        var statusRaw = TryGetString(root, "status")?.Trim();
+        var statusRaw = StructuredJsonExtractor.TryGetString(root, "status")?.Trim();
         if (string.IsNullOrWhiteSpace(statusRaw))
         {
             return CreateFailedResult(
@@ -313,7 +303,7 @@ public sealed class NativeGrillAgent : IGrillAgent
                 "Grill agent returned 'needs_more_info' even though ForceFinalize was requested.");
         }
 
-        var questions = TryGetStringArray(root, "questions");
+        var questions = StructuredJsonExtractor.TryGetStringArray(root, "questions");
         if (questions.Count == 0)
         {
             return CreateFailedResult(
@@ -337,9 +327,9 @@ public sealed class NativeGrillAgent : IGrillAgent
         int iterationsUsed,
         AgentTokenUsage? tokenUsage)
     {
-        var specMarkdown = TryGetString(root, "spec_markdown", "specMarkdown");
-        var adrMarkdown = TryGetString(root, "adr_markdown", "adrMarkdown");
-        var summary = TryGetString(root, "summary");
+        var specMarkdown = StructuredJsonExtractor.TryGetString(root, "spec_markdown", "specMarkdown");
+        var adrMarkdown = StructuredJsonExtractor.TryGetString(root, "adr_markdown", "adrMarkdown");
+        var summary = StructuredJsonExtractor.TryGetString(root, "summary");
 
         if (string.IsNullOrWhiteSpace(specMarkdown) || string.IsNullOrWhiteSpace(adrMarkdown))
         {
@@ -362,96 +352,6 @@ public sealed class NativeGrillAgent : IGrillAgent
             ErrorMessage: null);
     }
 
-    private static string? ExtractJsonPayload(string rawText)
-    {
-        var trimmed = rawText.Trim();
-
-        // Support fenced markdown blocks like ```json ... ``` or ``` ... ```
-        // Use LastIndexOf so internal fenced code blocks inside spec_markdown/adr_markdown don't truncate early.
-        var fenceStart = trimmed.IndexOf("```", StringComparison.Ordinal);
-        if (fenceStart >= 0)
-        {
-            var lineEnd = trimmed.IndexOf('\n', fenceStart + 3);
-            if (lineEnd > fenceStart)
-            {
-                var fenceEnd = trimmed.LastIndexOf("```", StringComparison.Ordinal);
-                if (fenceEnd > lineEnd)
-                {
-                    var fenced = trimmed[(lineEnd + 1)..fenceEnd].Trim();
-                    if (fenced.StartsWith('{') && fenced.EndsWith('}'))
-                    {
-                        return fenced;
-                    }
-                }
-            }
-        }
-
-        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
-        {
-            return trimmed;
-        }
-
-        var firstBrace = trimmed.IndexOf('{');
-        var lastBrace = trimmed.LastIndexOf('}');
-        if (firstBrace >= 0 && lastBrace > firstBrace)
-        {
-            return trimmed[firstBrace..(lastBrace + 1)];
-        }
-
-        return null;
-    }
-
-    private static string? TryGetString(JsonElement obj, params string[] names)
-    {
-        foreach (var property in obj.EnumerateObject())
-        {
-            foreach (var name in names)
-            {
-                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)
-                    && property.Value.ValueKind == JsonValueKind.String)
-                {
-                    return property.Value.GetString();
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static List<string> TryGetStringArray(JsonElement obj, string name)
-    {
-        foreach (var property in obj.EnumerateObject())
-        {
-            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)
-                && property.Value.ValueKind == JsonValueKind.Array)
-            {
-                return ExtractNonEmptyStrings(property.Value);
-            }
-        }
-
-        return [];
-    }
-
-    private static List<string> ExtractNonEmptyStrings(JsonElement arrayElement)
-    {
-        var items = new List<string>();
-        foreach (var element in arrayElement.EnumerateArray())
-        {
-            if (element.ValueKind != JsonValueKind.String)
-            {
-                continue;
-            }
-
-            var text = element.GetString()?.Trim();
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                items.Add(text);
-            }
-        }
-
-        return items;
-    }
-
     private static GrillTurnResult CreateFailedResult(
         int iterationsUsed,
         AgentTokenUsage? tokenUsage,
@@ -463,115 +363,4 @@ public sealed class NativeGrillAgent : IGrillAgent
             IterationsUsed: iterationsUsed,
             TokenUsage: tokenUsage,
             ErrorMessage: errorMessage);
-
-    private sealed class GrillTrackingChatClient : DelegatingChatClient
-    {
-        private readonly int _maxIterations;
-        private readonly IProgress<string>? _progress;
-        private readonly string _roundLabel;
-        private readonly Lock _sync = new();
-        private int _iterationsUsed;
-        private long _inputTokens;
-        private long _outputTokens;
-        private long _totalTokens;
-        private bool _hasTokenUsage;
-        private bool _previousTurnRequestedTools;
-        private bool _hitIterationLimit;
-
-        public GrillTrackingChatClient(
-            IChatClient innerClient,
-            int maxIterations,
-            IProgress<string>? progress,
-            string roundLabel)
-            : base(innerClient)
-        {
-            _maxIterations = maxIterations;
-            _progress = progress;
-            _roundLabel = roundLabel;
-        }
-
-        public int IterationsUsed
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _iterationsUsed;
-                }
-            }
-        }
-
-        public bool HitIterationLimit
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _hitIterationLimit;
-                }
-            }
-        }
-
-        public AgentTokenUsage? GetTokenUsage()
-        {
-            lock (_sync)
-            {
-                if (!_hasTokenUsage)
-                {
-                    return null;
-                }
-
-                return new AgentTokenUsage(_inputTokens, _outputTokens, _totalTokens);
-            }
-        }
-
-        public override async Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            int currentIteration;
-            lock (_sync)
-            {
-                var toolsStrippedAfterToolCall = _previousTurnRequestedTools
-                    && (options?.Tools is null || options.Tools.Count == 0);
-
-                if (toolsStrippedAfterToolCall || _iterationsUsed >= _maxIterations)
-                {
-                    _hitIterationLimit = true;
-                    return new ChatResponse(new ChatMessage(
-                        ChatRole.Assistant,
-                        "Stopped: maximum iterations per request reached."));
-                }
-
-                _iterationsUsed++;
-                currentIteration = _iterationsUsed;
-            }
-
-            _progress?.Report($"Thinking ({_roundLabel}, turn {currentIteration}/{_maxIterations})...");
-
-            var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
-
-            var hasToolCalls = response.Messages.Any(message =>
-                message.Contents.OfType<FunctionCallContent>().Any());
-
-            lock (_sync)
-            {
-                _previousTurnRequestedTools = hasToolCalls;
-
-                if (response.Usage is { } usage)
-                {
-                    _hasTokenUsage = true;
-                    _inputTokens += usage.InputTokenCount ?? 0;
-                    _outputTokens += usage.OutputTokenCount ?? 0;
-                    _totalTokens += usage.TotalTokenCount
-                        ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0));
-                }
-            }
-
-            return response;
-        }
-    }
 }

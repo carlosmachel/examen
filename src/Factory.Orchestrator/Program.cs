@@ -40,7 +40,7 @@ static async Task RunHappyPathWithRetryAsync(JsonFileWorkItemStore store, ICodin
         VerificationResult.Failure("dotnet test failed: 1 assertion failed on .slnx parser.")
     ]);
 
-    var engine = new WorkflowEngine(store, agent, verifier);
+    var engine = new WorkflowEngine(store, agent, verifier, reviewAgent: null);
     var paused = await engine.RunAutonomousLoopAsync(item.Id);
     Console.WriteLine($"[Loop Paused] State: {paused.State}, Attempts: {paused.AttemptCount}/{paused.MaxAttempts}, Evidence OK: {paused.Evidence?.IsSufficientForAcceptance}");
 
@@ -68,7 +68,7 @@ static async Task RunEscalationAndResumeAsync(JsonFileWorkItemStore store, ICodi
         VerificationResult.Failure("Attempt 3 failed: output graph order unstable.")
     ]);
 
-    var engine = new WorkflowEngine(store, agent, verifier);
+    var engine = new WorkflowEngine(store, agent, verifier, reviewAgent: null);
     var escalated = await engine.RunAutonomousLoopAsync(item.Id);
     Console.WriteLine($"[Auto Ceiling Reached] State: {escalated.State}, Attempts: {escalated.AttemptCount}/{escalated.MaxAttempts}");
 

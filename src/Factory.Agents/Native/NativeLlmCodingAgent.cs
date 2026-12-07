@@ -10,7 +10,7 @@ namespace Factory.Agents.Native;
 /// <summary>
 /// Class A (in-process) coding agent built on Microsoft.Agents.AI (<see cref="ChatClientAgent"/>)
 /// and Microsoft.Extensions.AI (<see cref="IChatClient"/> + <see cref="FunctionInvokingChatClient"/>).
-/// Strictly confined to the 4 workspace file tools with bounded iterations, timeout, and size limits.
+/// Strictly confined to workspace file tools with bounded iterations, timeout, and size limits.
 /// </summary>
 public sealed class NativeLlmCodingAgent : ICodingAgent
 {
@@ -53,11 +53,12 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         var toolkit = new WorkspaceAciToolkit(_pathGuard, _options, _progress);
         var tools = toolkit.CreateTools();
 
-        var tracker = new ExecutionTrackingChatClient(
+        var tracker = new AgentInvocationTrackingChatClient(
             _chatClient,
             _options.MaxIterationsPerRequest,
             _progress,
-            $"attempt {request.AttemptNumber}/{request.Context.MaxAttempts}");
+            progressVerb: "Thinking",
+            scopeLabel: $"attempt {request.AttemptNumber}/{request.Context.MaxAttempts}");
         var functionInvokingClient = new FunctionInvokingChatClient(tracker)
         {
             MaximumIterationsPerRequest = _options.MaxIterationsPerRequest
@@ -184,21 +185,8 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
             }
         }
 
-        var specContent = TryReadWorkspaceDocument(context.SpecPath);
-        if (specContent is not null)
-        {
-            builder.AppendLine();
-            builder.AppendLine(CultureInfo.InvariantCulture, $"=== SPEC ({context.SpecPath}) ===");
-            builder.AppendLine(specContent);
-        }
-
-        var adrContent = TryReadWorkspaceDocument(context.AdrPath);
-        if (adrContent is not null)
-        {
-            builder.AppendLine();
-            builder.AppendLine(CultureInfo.InvariantCulture, $"=== ADR ({context.AdrPath}) ===");
-            builder.AppendLine(adrContent);
-        }
+        AppendWorkspaceDocument(builder, "SPEC", context.SpecPath);
+        AppendWorkspaceDocument(builder, "ADR", context.AdrPath);
 
         if (!string.IsNullOrWhiteSpace(request.PreviousFailureSummary))
         {
@@ -212,58 +200,17 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         return builder.ToString();
     }
 
-    private string? TryReadWorkspaceDocument(string? relativePath)
+    private void AppendWorkspaceDocument(StringBuilder builder, string label, string? relativePath)
     {
-        if (string.IsNullOrWhiteSpace(relativePath))
+        var content = WorkspaceDocumentReader.TryReadBoundedText(_pathGuard, relativePath, _options.MaxReadBytes);
+        if (content is null)
         {
-            return null;
+            return;
         }
 
-        try
-        {
-            var resolved = _pathGuard.ResolvePath(relativePath.Trim());
-            var safeFullPath = _pathGuard.ResolveWithinRoot(_pathGuard.RootDirectory, resolved);
-            if (!File.Exists(safeFullPath))
-            {
-                return null;
-            }
-
-            var buffer = new StringBuilder();
-            var bytesRead = 0;
-            var truncated = false;
-
-            using var reader = new StreamReader(safeFullPath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            string? line;
-            while ((line = reader.ReadLine()) is not null)
-            {
-                var lineBytes = Encoding.UTF8.GetByteCount(line) + 1;
-                if (bytesRead + lineBytes > _options.MaxReadBytes)
-                {
-                    if (bytesRead == 0)
-                    {
-                        var maxChars = Math.Max(32, _options.MaxReadBytes - 32);
-                        buffer.AppendLine(line.Length > maxChars ? line[..maxChars] : line);
-                    }
-
-                    truncated = true;
-                    break;
-                }
-
-                buffer.AppendLine(line);
-                bytesRead += lineBytes;
-            }
-
-            if (truncated)
-            {
-                buffer.Append(CultureInfo.InvariantCulture, $"[TRUNCATED: Document exceeded {_options.MaxReadBytes} bytes; use read_file with startLine/endLine for remaining sections.]");
-            }
-
-            return buffer.ToString().TrimEnd('\r', '\n');
-        }
-        catch (Exception ex) when (ex is WorkspacePathViolationException or ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException)
-        {
-            return null;
-        }
+        builder.AppendLine();
+        builder.AppendLine(CultureInfo.InvariantCulture, $"=== {label} ({relativePath}) ===");
+        builder.AppendLine(content);
     }
 
     private static string Truncate(string value, int maxLength)
@@ -276,116 +223,5 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         return maxLength <= 3
             ? value[..maxLength]
             : string.Concat(value.AsSpan(0, maxLength - 3), "...");
-    }
-
-    private sealed class ExecutionTrackingChatClient : DelegatingChatClient
-    {
-        private readonly int _maxIterations;
-        private readonly IProgress<string>? _progress;
-        private readonly string _attemptLabel;
-        private readonly Lock _sync = new();
-        private int _iterationsUsed;
-        private long _inputTokens;
-        private long _outputTokens;
-        private long _totalTokens;
-        private bool _hasTokenUsage;
-        private bool _previousTurnRequestedTools;
-        private bool _hitIterationLimit;
-
-        public ExecutionTrackingChatClient(
-            IChatClient innerClient,
-            int maxIterations,
-            IProgress<string>? progress,
-            string attemptLabel)
-            : base(innerClient)
-        {
-            _maxIterations = maxIterations;
-            _progress = progress;
-            _attemptLabel = attemptLabel;
-        }
-
-        public int IterationsUsed
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _iterationsUsed;
-                }
-            }
-        }
-
-        public bool HitIterationLimit
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _hitIterationLimit;
-                }
-            }
-        }
-
-        public AgentTokenUsage? GetTokenUsage()
-        {
-            lock (_sync)
-            {
-                if (!_hasTokenUsage)
-                {
-                    return null;
-                }
-
-                return new AgentTokenUsage(_inputTokens, _outputTokens, _totalTokens);
-            }
-        }
-
-        public override async Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            int currentIteration;
-            lock (_sync)
-            {
-                var toolsStrippedAfterToolCall = _previousTurnRequestedTools
-                    && (options?.Tools is null || options.Tools.Count == 0);
-
-                if (toolsStrippedAfterToolCall || _iterationsUsed >= _maxIterations)
-                {
-                    _hitIterationLimit = true;
-                    return new ChatResponse(new ChatMessage(
-                        ChatRole.Assistant,
-                        "Stopped: maximum iterations per request reached."));
-                }
-
-                _iterationsUsed++;
-                currentIteration = _iterationsUsed;
-            }
-
-            _progress?.Report($"Thinking ({_attemptLabel}, turn {currentIteration}/{_maxIterations})...");
-
-            var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
-
-            var hasToolCalls = response.Messages.Any(message =>
-                message.Contents.OfType<FunctionCallContent>().Any());
-
-            lock (_sync)
-            {
-                _previousTurnRequestedTools = hasToolCalls;
-
-                if (response.Usage is { } usage)
-                {
-                    _hasTokenUsage = true;
-                    _inputTokens += usage.InputTokenCount ?? 0;
-                    _outputTokens += usage.OutputTokenCount ?? 0;
-                    _totalTokens += usage.TotalTokenCount
-                        ?? ((usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0));
-                }
-            }
-
-            return response;
-        }
     }
 }

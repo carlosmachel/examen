@@ -352,13 +352,21 @@ public sealed class LlmProviderRegistryTests : IDisposable
             "--id", "WI-ROUTE-01");
 
         Assert.Equal(CliExitCodes.Success, runCode);
-        Assert.Equal(2, captured.Count);
+        Assert.Equal(3, captured.Count);
         Assert.Equal(FactoryAgentRole.Coding, captured[1].Role);
         Assert.Equal("azure-openai", captured[1].Provider);
         Assert.Equal("https://shared.openai.azure.com/", captured[1].Endpoint);
         Assert.Equal("gpt-6-astra", captured[1].Model);
         Assert.Equal("az-key", captured[1].ApiKey);
         Assert.Equal(LlmApiMode.Responses, captured[1].ApiMode);
+
+        // 3. Review inherits default FACTORY_LLM_* when FACTORY_REVIEW_LLM_* is not explicitly overridden (ADR-008 + ADR-009)
+        Assert.Equal(FactoryAgentRole.Review, captured[2].Role);
+        Assert.Equal("azure-openai", captured[2].Provider);
+        Assert.Equal("https://shared.openai.azure.com/", captured[2].Endpoint);
+        Assert.Equal("gpt-5-mini", captured[2].Model);
+        Assert.Equal("az-key", captured[2].ApiKey);
+        Assert.Equal(LlmApiMode.ChatCompletions, captured[2].ApiMode);
     }
 
     [Fact]

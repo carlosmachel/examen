@@ -42,7 +42,9 @@ public sealed class WorkItemContext
         or WorkItemState.EscalatedToHuman
         or WorkItemState.AwaitingAcceptance;
 
-    public bool CanRunAutonomousStep => State is WorkItemState.Implementing or WorkItemState.Verifying;
+    public bool CanRunAutonomousStep => State is WorkItemState.Implementing
+        or WorkItemState.Verifying
+        or WorkItemState.Reviewing;
 
     public static WorkItemContext Create(
         string id,
@@ -231,14 +233,10 @@ public sealed class WorkItemContext
         DateTimeOffset? occurredAtUtc = null)
     {
         EnsureState(WorkItemState.Verifying, WorkItemState.AwaitingAcceptance);
-
-        if (evidence is null || !evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(evidence))
-        {
-            throw new InvalidStateTransitionException(
-                State,
-                "Cannot transition to AwaitingAcceptance without complete verification evidence (build, tests, diff summary, execution output, and all configured targets).",
-                WorkItemState.AwaitingAcceptance);
-        }
+        EnsureCompleteEvidence(
+            evidence,
+            WorkItemState.AwaitingAcceptance,
+            "Cannot transition to AwaitingAcceptance without complete verification evidence (build, tests, diff summary, execution output, and all configured targets).");
 
         Evidence = evidence;
         LastFailureReason = null;
@@ -250,6 +248,62 @@ public sealed class WorkItemContext
             occurredAtUtc);
     }
 
+    public void BeginReview(
+        AcceptanceEvidence pendingEvidence,
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Verifying, WorkItemState.Reviewing);
+        EnsureCompleteEvidence(
+            pendingEvidence,
+            WorkItemState.Reviewing,
+            "Cannot transition to Reviewing without complete verification evidence (build, tests, diff summary, execution output, and all configured targets).");
+
+        Evidence = pendingEvidence;
+
+        TransitionTo(
+            WorkItemState.Reviewing,
+            $"Deterministic verification passed; starting adversarial semantic review (attempt {AttemptCount + 1}/{MaxAttempts}).",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RecordReviewApproved(
+        string? reviewSummary = null,
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Reviewing, WorkItemState.AwaitingAcceptance);
+        EnsureCompleteEvidence(
+            Evidence,
+            WorkItemState.AwaitingAcceptance,
+            "Cannot approve review without complete pending verification evidence.");
+
+        if (!string.IsNullOrWhiteSpace(reviewSummary))
+        {
+            Evidence = Evidence! with { ReviewSummary = reviewSummary.Trim() };
+        }
+
+        LastFailureReason = null;
+
+        TransitionTo(
+            WorkItemState.AwaitingAcceptance,
+            "Adversarial semantic review approved deliverable; awaiting HITL 2 acceptance.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void RecordReviewRejected(
+        string failureReason,
+        string actor = "orchestrator",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        EnsureState(WorkItemState.Reviewing, WorkItemState.Implementing);
+        EnsureNonEmpty(failureReason, nameof(failureReason));
+
+        RecordAutonomousFailure("Review rejected", failureReason, actor, occurredAtUtc);
+    }
+
     public void RecordVerificationFailure(
         string failureReason,
         string actor = "orchestrator",
@@ -258,25 +312,7 @@ public sealed class WorkItemContext
         EnsureState(WorkItemState.Verifying, WorkItemState.Implementing);
         EnsureNonEmpty(failureReason, nameof(failureReason));
 
-        AttemptCount++;
-        LastFailureReason = failureReason.Trim();
-        Evidence = null;
-
-        if (AttemptCount >= MaxAttempts)
-        {
-            TransitionTo(
-                WorkItemState.EscalatedToHuman,
-                $"Reached MaxAttempts ({MaxAttempts}). Last failure: {LastFailureReason}",
-                actor,
-                occurredAtUtc);
-            return;
-        }
-
-        TransitionTo(
-            WorkItemState.Implementing,
-            $"Verification failed (attempt {AttemptCount}/{MaxAttempts}): {LastFailureReason}",
-            actor,
-            occurredAtUtc);
+        RecordAutonomousFailure("Verification failed", failureReason, actor, occurredAtUtc);
     }
 
     public void ResumeFromEscalation(
@@ -363,6 +399,44 @@ public sealed class WorkItemContext
 
         LastFailureReason = reason.Trim();
         TransitionTo(WorkItemState.Rejected, reason.Trim(), actor, occurredAtUtc);
+    }
+
+    private void EnsureCompleteEvidence(
+        AcceptanceEvidence? evidence,
+        WorkItemState attemptedTarget,
+        string message)
+    {
+        if (evidence is null || !evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(evidence))
+        {
+            throw new InvalidStateTransitionException(State, message, attemptedTarget);
+        }
+    }
+
+    private void RecordAutonomousFailure(
+        string phaseLabel,
+        string failureReason,
+        string actor,
+        DateTimeOffset? occurredAtUtc)
+    {
+        AttemptCount++;
+        LastFailureReason = failureReason.Trim();
+        Evidence = null;
+
+        if (AttemptCount >= MaxAttempts)
+        {
+            TransitionTo(
+                WorkItemState.EscalatedToHuman,
+                $"Reached MaxAttempts ({MaxAttempts}). Last failure: {LastFailureReason}",
+                actor,
+                occurredAtUtc);
+            return;
+        }
+
+        TransitionTo(
+            WorkItemState.Implementing,
+            $"{phaseLabel} (attempt {AttemptCount}/{MaxAttempts}): {LastFailureReason}",
+            actor,
+            occurredAtUtc);
     }
 
     private bool HasRequiredTargetEvidence(AcceptanceEvidence evidence)

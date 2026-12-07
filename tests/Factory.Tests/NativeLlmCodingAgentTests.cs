@@ -281,7 +281,7 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
             VerificationResult.Failure("[test] FAILED (exit=1) | diagnostic: Expected v2 in app.txt")
         ]);
 
-        var engine = new WorkflowEngine(store, agent, verifier);
+        var engine = new WorkflowEngine(store, agent, verifier, reviewAgent: null);
         var finalContext = await engine.RunAutonomousLoopAsync(item.Id);
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, finalContext.State);

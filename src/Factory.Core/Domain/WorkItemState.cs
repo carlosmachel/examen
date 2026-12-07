@@ -6,6 +6,7 @@ public enum WorkItemState
     AwaitingSpecApproval,
     Implementing,
     Verifying,
+    Reviewing,
     EscalatedToHuman,
     AwaitingAcceptance,
     Accepted,

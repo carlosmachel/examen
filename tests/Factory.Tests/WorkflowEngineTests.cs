@@ -33,7 +33,7 @@ public sealed class WorkflowEngineTests : IDisposable
         item.SubmitForSpecApproval("docs/specs/wi-300.md", "docs/adr/001.md");
         await store.SaveAsync(item);
 
-        var engine = new WorkflowEngine(store, new StubCodingAgent(), new SimulatedBuildVerifier([]));
+        var engine = new WorkflowEngine(store, new StubCodingAgent(), new SimulatedBuildVerifier([]), reviewAgent: null);
 
         var result = await engine.RunAutonomousLoopAsync("WI-300");
 
@@ -56,7 +56,7 @@ public sealed class WorkflowEngineTests : IDisposable
             VerificationResult.Failure("Second test failed")
         ]);
 
-        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier);
+        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier, reviewAgent: null);
 
         var paused = await engine.RunAutonomousLoopAsync("WI-301");
 
@@ -81,7 +81,7 @@ public sealed class WorkflowEngineTests : IDisposable
             VerificationResult.Failure("Failure 3")
         ]);
 
-        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier);
+        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier, reviewAgent: null);
 
         var escalated = await engine.RunAutonomousLoopAsync("WI-302");
 
@@ -105,7 +105,8 @@ public sealed class WorkflowEngineTests : IDisposable
         var failingEngine = new WorkflowEngine(
             store,
             recordingAgent,
-            new SimulatedBuildVerifier([VerificationResult.Failure("MSB1011: multiple project files")]));
+            new SimulatedBuildVerifier([VerificationResult.Failure("MSB1011: multiple project files")]),
+            reviewAgent: null);
 
         var escalated = await failingEngine.RunAutonomousLoopAsync("WI-303");
         Assert.Equal(WorkItemState.EscalatedToHuman, escalated.State);
@@ -115,7 +116,7 @@ public sealed class WorkflowEngineTests : IDisposable
         escalated.ResumeFromEscalation(humanGuidance, returnToSpecApproval: false, actor: "carlos");
         await store.SaveAsync(escalated);
 
-        var resumedEngine = new WorkflowEngine(store, recordingAgent, new SimulatedBuildVerifier([]));
+        var resumedEngine = new WorkflowEngine(store, recordingAgent, new SimulatedBuildVerifier([]), reviewAgent: null);
         var completed = await resumedEngine.RunAutonomousLoopAsync("WI-303");
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, completed.State);
@@ -133,7 +134,7 @@ public sealed class WorkflowEngineTests : IDisposable
         await store.SaveAsync(item);
 
         var agent = new RecordingCodingAgent(["tests/ParserTests.cs", "src/Parser.cs"]);
-        var engine = new WorkflowEngine(store, agent, new SimulatedBuildVerifier([]));
+        var engine = new WorkflowEngine(store, agent, new SimulatedBuildVerifier([]), reviewAgent: null);
 
         var result = await engine.RunAutonomousLoopAsync("WI-304");
 

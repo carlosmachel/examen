@@ -273,6 +273,11 @@ internal sealed class CliConsoleRenderer
             $"Build={evidence.BuildSucceeded}, Tests={evidence.TestsSucceeded}, Sufficient={evidence.IsSufficientForAcceptance}");
         table.AddRow("[grey]DiffSummary[/]", Markup.Escape(evidence.DiffSummary));
 
+        if (!string.IsNullOrWhiteSpace(evidence.ReviewSummary))
+        {
+            table.AddRow("[grey]ReviewSummary[/]", Markup.Escape(evidence.ReviewSummary));
+        }
+
         if (evidence.VerificationSteps is not { Count: > 0 })
         {
             return;
@@ -296,6 +301,11 @@ internal sealed class CliConsoleRenderer
             await _stdout.WriteLineAsync($"  DiffSummary: {evidence.DiffSummary}").ConfigureAwait(false);
         }
 
+        if (!string.IsNullOrWhiteSpace(evidence.ReviewSummary))
+        {
+            await _stdout.WriteLineAsync($"  ReviewSummary: {evidence.ReviewSummary}").ConfigureAwait(false);
+        }
+
         if (evidence.VerificationSteps is not { Count: > 0 })
         {
             return;
@@ -314,6 +324,12 @@ internal sealed class CliConsoleRenderer
             "[grey]Evidence[/]",
             $"Build={evidence.BuildSucceeded}, Tests={evidence.TestsSucceeded} (Collected {evidence.CollectedAtUtc:O})");
         table.AddRow("[grey]DiffSummary[/]", Markup.Escape(evidence.DiffSummary));
+
+        if (!string.IsNullOrWhiteSpace(evidence.ReviewSummary))
+        {
+            table.AddRow("[grey]ReviewSummary[/]", Markup.Escape(evidence.ReviewSummary));
+        }
+
         table.AddRow("[grey]ExecOutput[/]", Markup.Escape(evidence.ExecutionOutput));
 
         if (evidence.VerificationSteps is not { Count: > 0 })
@@ -335,6 +351,12 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync($"  BuildSucceeded: {evidence.BuildSucceeded}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  TestsSucceeded: {evidence.TestsSucceeded}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  DiffSummary:    {evidence.DiffSummary}").ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(evidence.ReviewSummary))
+        {
+            await _stdout.WriteLineAsync($"  ReviewSummary:  {evidence.ReviewSummary}").ConfigureAwait(false);
+        }
+
         await _stdout.WriteLineAsync($"  ExecutionOutput: {evidence.ExecutionOutput}").ConfigureAwait(false);
 
         if (evidence.VerificationSteps is not { Count: > 0 })
