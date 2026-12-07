@@ -34,63 +34,84 @@ public sealed class WorkflowEngine
 
             if (context.State == WorkItemState.Implementing)
             {
-                var agentRequest = new AgentExecutionRequest(
-                    Context: context,
-                    AttemptNumber: context.AttemptCount + 1,
-                    PreviousFailureSummary: context.LastFailureReason);
-
-                var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (agentResult.ModifiedFiles is { Count: > 0 })
-                {
-                    foreach (var modifiedFile in agentResult.ModifiedFiles)
-                    {
-                        if (!string.IsNullOrWhiteSpace(modifiedFile))
-                        {
-                            accumulatedModifiedFiles.Add(modifiedFile.Trim());
-                        }
-                    }
-                }
-
-                context.BeginVerification(actor: "orchestrator");
-
-                if (!agentResult.Succeeded)
-                {
-                    var reason = !string.IsNullOrWhiteSpace(agentResult.ErrorMessage)
-                        ? agentResult.ErrorMessage
-                        : $"Coding agent stopped with '{agentResult.StopReason}': {agentResult.Summary}";
-
-                    context.RecordVerificationFailure(reason, actor: "orchestrator");
-                }
-
-                await _store.SaveAsync(context, cancellationToken);
+                await ExecuteImplementingStepAsync(context, accumulatedModifiedFiles, cancellationToken);
                 continue;
             }
 
             if (context.State == WorkItemState.Verifying)
             {
-                var verification = await _buildVerifier.VerifyAsync(context, cancellationToken);
-
-                if (verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true })
-                {
-                    var evidence = EnrichDiffSummary(verification.Evidence, accumulatedModifiedFiles);
-                    context.RecordVerificationSuccess(evidence, actor: "orchestrator");
-                }
-                else
-                {
-                    var reason = verification.Passed
-                        ? "Verification reported success but returned incomplete acceptance evidence."
-                        : verification.FailureReason ?? "Deterministic verification failed.";
-
-                    context.RecordVerificationFailure(reason, actor: "orchestrator");
-                }
-
-                await _store.SaveAsync(context, cancellationToken);
+                await ExecuteVerifyingStepAsync(context, accumulatedModifiedFiles, cancellationToken);
             }
         }
 
         return context;
+    }
+
+    private async Task ExecuteImplementingStepAsync(
+        WorkItemContext context,
+        HashSet<string> accumulatedModifiedFiles,
+        CancellationToken cancellationToken)
+    {
+        var agentRequest = new AgentExecutionRequest(
+            Context: context,
+            AttemptNumber: context.AttemptCount + 1,
+            PreviousFailureSummary: context.LastFailureReason);
+
+        var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RecordModifiedFiles(agentResult.ModifiedFiles, accumulatedModifiedFiles);
+        context.BeginVerification(actor: "orchestrator");
+
+        if (!agentResult.Succeeded)
+        {
+            var reason = !string.IsNullOrWhiteSpace(agentResult.ErrorMessage)
+                ? agentResult.ErrorMessage
+                : $"Coding agent stopped with '{agentResult.StopReason}': {agentResult.Summary}";
+
+            context.RecordVerificationFailure(reason, actor: "orchestrator");
+        }
+
+        await _store.SaveAsync(context, cancellationToken);
+    }
+
+    private async Task ExecuteVerifyingStepAsync(
+        WorkItemContext context,
+        HashSet<string> accumulatedModifiedFiles,
+        CancellationToken cancellationToken)
+    {
+        var verification = await _buildVerifier.VerifyAsync(context, cancellationToken);
+
+        if (verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true })
+        {
+            var evidence = EnrichDiffSummary(verification.Evidence, accumulatedModifiedFiles);
+            context.RecordVerificationSuccess(evidence, actor: "orchestrator");
+        }
+        else
+        {
+            var reason = verification.Passed
+                ? "Verification reported success but returned incomplete acceptance evidence."
+                : verification.FailureReason ?? "Deterministic verification failed.";
+
+            context.RecordVerificationFailure(reason, actor: "orchestrator");
+        }
+
+        await _store.SaveAsync(context, cancellationToken);
+    }
+
+    private static void RecordModifiedFiles(
+        IReadOnlyList<string>? modifiedFiles,
+        HashSet<string> accumulatedModifiedFiles)
+    {
+        if (modifiedFiles is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var modifiedFile in modifiedFiles.Where(static file => !string.IsNullOrWhiteSpace(file)))
+        {
+            accumulatedModifiedFiles.Add(modifiedFile.Trim());
+        }
     }
 
     private static AcceptanceEvidence EnrichDiffSummary(

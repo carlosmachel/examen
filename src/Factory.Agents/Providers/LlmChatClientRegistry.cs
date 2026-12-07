@@ -4,7 +4,8 @@ namespace Factory.Agents.Providers;
 
 public sealed class LlmChatClientRegistry : ILlmChatClientFactory
 {
-    private readonly IReadOnlyDictionary<string, ILlmChatClientProvider> _providers;
+    private readonly Dictionary<string, ILlmChatClientProvider> _providers;
+    private readonly string[] _registeredProviders;
 
     public LlmChatClientRegistry(IEnumerable<ILlmChatClientProvider> providers)
     {
@@ -33,10 +34,10 @@ public sealed class LlmChatClientRegistry : ILlmChatClientFactory
         }
 
         _providers = map;
+        _registeredProviders = [.. map.Keys.OrderBy(static key => key, StringComparer.OrdinalIgnoreCase)];
     }
 
-    public IReadOnlyCollection<string> RegisteredProviders =>
-        _providers.Keys.OrderBy(static key => key, StringComparer.OrdinalIgnoreCase).ToArray();
+    public IReadOnlyCollection<string> RegisteredProviders => _registeredProviders;
 
     public static LlmChatClientRegistry CreateDefault() =>
         new(

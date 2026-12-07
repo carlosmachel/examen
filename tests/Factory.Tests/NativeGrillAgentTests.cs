@@ -48,7 +48,7 @@ public sealed class NativeGrillAgentTests : IDisposable
     [Fact]
     public async Task RunTurnAsync_ExposesStrictlyTwoReadOnlyTools_RunsReadFile_AndParsesNeedsMoreInfoAndReadyToDraft()
     {
-        File.WriteAllText(Path.Combine(_workspaceRoot, "README.md"), "# Repo2Mermaid\nParses .slnx and .csproj files.\n");
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "README.md"), "# Repo2Mermaid\nParses .slnx and .csproj files.\n");
 
         IReadOnlyList<string>? observedToolNames = null;
         string? observedReadResult = null;

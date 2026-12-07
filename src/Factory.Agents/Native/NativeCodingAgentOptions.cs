@@ -12,6 +12,8 @@ public sealed record NativeCodingAgentOptions
         "Do not assume build or test outcomes; an external deterministic verifier runs after your pass. " +
         "Provide a concise final summary of the changes you made.";
 
+    private string _systemInstructions = DefaultSystemInstructions;
+
     public NativeCodingAgentOptions(
         int maxIterationsPerRequest = 12,
         TimeSpan? executionTimeout = null,
@@ -19,8 +21,7 @@ public sealed record NativeCodingAgentOptions
         int maxReadLines = 250,
         int maxReadBytes = 32 * 1024,
         int maxWriteBytes = 256 * 1024,
-        int maxSummaryLength = 600,
-        string? systemInstructions = null)
+        int maxSummaryLength = 600)
     {
         if (maxIterationsPerRequest < 1)
         {
@@ -79,9 +80,6 @@ public sealed record NativeCodingAgentOptions
         MaxReadBytes = maxReadBytes;
         MaxWriteBytes = maxWriteBytes;
         MaxSummaryLength = maxSummaryLength;
-        SystemInstructions = string.IsNullOrWhiteSpace(systemInstructions)
-            ? DefaultSystemInstructions
-            : systemInstructions.Trim();
     }
 
     public int MaxIterationsPerRequest { get; }
@@ -91,5 +89,12 @@ public sealed record NativeCodingAgentOptions
     public int MaxReadBytes { get; }
     public int MaxWriteBytes { get; }
     public int MaxSummaryLength { get; }
-    public string SystemInstructions { get; }
+
+    public string SystemInstructions
+    {
+        get => _systemInstructions;
+        init => _systemInstructions = string.IsNullOrWhiteSpace(value)
+            ? DefaultSystemInstructions
+            : value.Trim();
+    }
 }

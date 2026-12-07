@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Factory.Agents.Providers;
@@ -22,9 +23,9 @@ public sealed record LlmProviderOptions(
 
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Provider = {Provider}, Model = {Model}, Endpoint = {Endpoint}, ");
-        builder.Append($"ApiKey = {(string.IsNullOrEmpty(ApiKey) ? "(none)" : "[REDACTED]")}, ");
-        builder.Append($"ApiMode = {ApiMode}, Role = {Role}");
+        builder.Append(CultureInfo.InvariantCulture, $"Provider = {Provider}, Model = {Model}, Endpoint = {Endpoint}, ");
+        builder.Append(CultureInfo.InvariantCulture, $"ApiKey = {(string.IsNullOrEmpty(ApiKey) ? "(none)" : "[REDACTED]")}, ");
+        builder.Append(CultureInfo.InvariantCulture, $"ApiMode = {ApiMode}, Role = {Role}");
         return true;
     }
 

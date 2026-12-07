@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
@@ -37,7 +38,7 @@ public sealed class StubGrillAgent : IGrillAgent
         {
             foreach (var exchange in request.History)
             {
-                answersSection.AppendLine($"- **Round {exchange.RoundNumber}:** {exchange.HumanAnswer}");
+                answersSection.AppendLine(CultureInfo.InvariantCulture, $"- **Round {exchange.RoundNumber}:** {exchange.HumanAnswer}");
             }
         }
         else

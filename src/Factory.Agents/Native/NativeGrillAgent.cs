@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Factory.Core.Domain;
@@ -150,54 +151,59 @@ public sealed class NativeGrillAgent : IGrillAgent
             || !string.IsNullOrWhiteSpace(request.ExistingAdrMarkdown);
 
         var builder = new StringBuilder();
-        builder.AppendLine($"Work Item ID: {request.WorkItemId}");
-        builder.AppendLine($"Title: {request.Title}");
-        builder.AppendLine($"Mode: {(isRevision ? "spec-revision" : "initial-grill")}");
-        builder.AppendLine($"Round: {request.RoundNumber}/{request.MaxRounds}");
-        builder.AppendLine($"ForceFinalize: {(request.ForceFinalize ? "true" : "false")}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Work Item ID: {request.WorkItemId}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Title: {request.Title}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Mode: {(isRevision ? "spec-revision" : "initial-grill")}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Round: {request.RoundNumber}/{request.MaxRounds}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"ForceFinalize: {(request.ForceFinalize ? "true" : "false")}");
+
+        AppendSection(builder, "Initial Idea:", request.InitialIdea);
+        AppendSection(builder, "Human Revision Feedback (must be fully resolved):", request.RevisionFeedback);
+        AppendSection(builder, "Existing Spec Markdown (revise while preserving valid decisions):", request.ExistingSpecMarkdown);
+        AppendSection(builder, "Existing ADR Markdown (revise while preserving valid decisions):", request.ExistingAdrMarkdown);
+        AppendHistory(builder, request.History);
+        AppendGuidelines(builder, request, isRevision);
+
+        return builder.ToString();
+    }
+
+    private static void AppendSection(StringBuilder builder, string header, string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return;
+        }
+
         builder.AppendLine();
-        builder.AppendLine("Initial Idea:");
-        builder.AppendLine(request.InitialIdea.Trim());
+        builder.AppendLine(header);
+        builder.AppendLine(content.Trim());
+    }
 
-        if (!string.IsNullOrWhiteSpace(request.RevisionFeedback))
+    private static void AppendHistory(StringBuilder builder, IReadOnlyList<GrillExchange>? history)
+    {
+        if (history is not { Count: > 0 })
         {
-            builder.AppendLine();
-            builder.AppendLine("Human Revision Feedback (must be fully resolved):");
-            builder.AppendLine(request.RevisionFeedback.Trim());
+            return;
         }
 
-        if (!string.IsNullOrWhiteSpace(request.ExistingSpecMarkdown))
+        builder.AppendLine();
+        builder.AppendLine("Previous Grilling Rounds:");
+        foreach (var exchange in history)
         {
-            builder.AppendLine();
-            builder.AppendLine("Existing Spec Markdown (revise while preserving valid decisions):");
-            builder.AppendLine(request.ExistingSpecMarkdown.Trim());
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.ExistingAdrMarkdown))
-        {
-            builder.AppendLine();
-            builder.AppendLine("Existing ADR Markdown (revise while preserving valid decisions):");
-            builder.AppendLine(request.ExistingAdrMarkdown.Trim());
-        }
-
-        if (request.History is { Count: > 0 })
-        {
-            builder.AppendLine();
-            builder.AppendLine("Previous Grilling Rounds:");
-            foreach (var exchange in request.History)
+            builder.AppendLine(CultureInfo.InvariantCulture, $"--- Round {exchange.RoundNumber} ---");
+            builder.AppendLine("Questions asked:");
+            for (var i = 0; i < exchange.Questions.Count; i++)
             {
-                builder.AppendLine($"--- Round {exchange.RoundNumber} ---");
-                builder.AppendLine("Questions asked:");
-                for (var i = 0; i < exchange.Questions.Count; i++)
-                {
-                    builder.AppendLine($"{i + 1}. {exchange.Questions[i]}");
-                }
-
-                builder.AppendLine("Human answer:");
-                builder.AppendLine(exchange.HumanAnswer);
+                builder.AppendLine(CultureInfo.InvariantCulture, $"{i + 1}. {exchange.Questions[i]}");
             }
-        }
 
+            builder.AppendLine("Human answer:");
+            builder.AppendLine(exchange.HumanAnswer);
+        }
+    }
+
+    private static void AppendGuidelines(StringBuilder builder, GrillSessionRequest request, bool isRevision)
+    {
         builder.AppendLine();
         builder.AppendLine("Mandatory Guidelines:");
         if (request.RoundNumber == 1 || isRevision)
@@ -211,18 +217,10 @@ public sealed class NativeGrillAgent : IGrillAgent
             builder.AppendLine("- Preserve valid decisions from the existing Spec and ADR while resolving every point raised in Human Revision Feedback.");
         }
 
-        if (request.ForceFinalize)
-        {
-            builder.Append(
-                "Finalization is requested now. You MUST return JSON with status=\"ready_to_draft\" and complete \"spec_markdown\", \"adr_markdown\", and \"summary\".");
-        }
-        else
-        {
-            builder.Append(
-                "Return strictly a single JSON object with either status=\"needs_more_info\" (containing EXACTLY 1 short, atomic, non-compound question in \"questions\", with concise options and a recommended default when helpful) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).");
-        }
-
-        return builder.ToString();
+        var closingInstruction = request.ForceFinalize
+            ? "Finalization is requested now. You MUST return JSON with status=\"ready_to_draft\" and complete \"spec_markdown\", \"adr_markdown\", and \"summary\"."
+            : "Return strictly a single JSON object with either status=\"needs_more_info\" (containing EXACTLY 1 short, atomic, non-compound question in \"questions\", with concise options and a recommended default when helpful) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).";
+        builder.Append(closingInstruction);
     }
 
     private static GrillTurnResult ParseStructuredResponse(
@@ -251,83 +249,7 @@ public sealed class NativeGrillAgent : IGrillAgent
         try
         {
             using var document = JsonDocument.Parse(jsonPayload);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return CreateFailedResult(
-                    iterationsUsed,
-                    tokenUsage,
-                    "Grill agent JSON payload must be a JSON object.");
-            }
-
-            var root = document.RootElement;
-            var statusRaw = TryGetString(root, "status")?.Trim();
-            if (string.IsNullOrWhiteSpace(statusRaw))
-            {
-                return CreateFailedResult(
-                    iterationsUsed,
-                    tokenUsage,
-                    "Grill agent JSON payload is missing required field 'status'.");
-            }
-
-            if (string.Equals(statusRaw, "needs_more_info", StringComparison.OrdinalIgnoreCase))
-            {
-                if (request.ForceFinalize)
-                {
-                    return CreateFailedResult(
-                        iterationsUsed,
-                        tokenUsage,
-                        "Grill agent returned 'needs_more_info' even though ForceFinalize was requested.");
-                }
-
-                var questions = TryGetStringArray(root, "questions");
-                if (questions.Count == 0)
-                {
-                    return CreateFailedResult(
-                        iterationsUsed,
-                        tokenUsage,
-                        "Grill agent returned status 'needs_more_info' without any questions.");
-                }
-
-                return new GrillTurnResult(
-                    Status: GrillTurnStatus.NeedsMoreInfo,
-                    Questions: questions,
-                    Draft: null,
-                    IterationsUsed: iterationsUsed,
-                    TokenUsage: tokenUsage,
-                    ErrorMessage: null);
-            }
-
-            if (string.Equals(statusRaw, "ready_to_draft", StringComparison.OrdinalIgnoreCase))
-            {
-                var specMarkdown = TryGetString(root, "spec_markdown", "specMarkdown");
-                var adrMarkdown = TryGetString(root, "adr_markdown", "adrMarkdown");
-                var summary = TryGetString(root, "summary");
-
-                if (string.IsNullOrWhiteSpace(specMarkdown) || string.IsNullOrWhiteSpace(adrMarkdown))
-                {
-                    return CreateFailedResult(
-                        iterationsUsed,
-                        tokenUsage,
-                        "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown' or 'adr_markdown'.");
-                }
-
-                var effectiveSummary = string.IsNullOrWhiteSpace(summary)
-                    ? $"Drafted Spec and ADR for '{request.WorkItemId}' ({request.Title})."
-                    : summary.Trim();
-
-                return new GrillTurnResult(
-                    Status: GrillTurnStatus.ReadyToDraft,
-                    Questions: [],
-                    Draft: new GrillDraft(specMarkdown.Trim(), adrMarkdown.Trim(), effectiveSummary),
-                    IterationsUsed: iterationsUsed,
-                    TokenUsage: tokenUsage,
-                    ErrorMessage: null);
-            }
-
-            return CreateFailedResult(
-                iterationsUsed,
-                tokenUsage,
-                $"Grill agent returned unsupported status '{statusRaw}'. Expected 'needs_more_info' or 'ready_to_draft'.");
+            return ParseJsonRoot(document.RootElement, request, iterationsUsed, tokenUsage);
         }
         catch (JsonException ex)
         {
@@ -336,6 +258,108 @@ public sealed class NativeGrillAgent : IGrillAgent
                 tokenUsage,
                 $"Grill agent returned malformed JSON: {ex.Message}");
         }
+    }
+
+    private static GrillTurnResult ParseJsonRoot(
+        JsonElement root,
+        GrillSessionRequest request,
+        int iterationsUsed,
+        AgentTokenUsage? tokenUsage)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent JSON payload must be a JSON object.");
+        }
+
+        var statusRaw = TryGetString(root, "status")?.Trim();
+        if (string.IsNullOrWhiteSpace(statusRaw))
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent JSON payload is missing required field 'status'.");
+        }
+
+        if (string.Equals(statusRaw, "needs_more_info", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseNeedsMoreInfo(root, request, iterationsUsed, tokenUsage);
+        }
+
+        if (string.Equals(statusRaw, "ready_to_draft", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseReadyToDraft(root, request, iterationsUsed, tokenUsage);
+        }
+
+        return CreateFailedResult(
+            iterationsUsed,
+            tokenUsage,
+            $"Grill agent returned unsupported status '{statusRaw}'. Expected 'needs_more_info' or 'ready_to_draft'.");
+    }
+
+    private static GrillTurnResult ParseNeedsMoreInfo(
+        JsonElement root,
+        GrillSessionRequest request,
+        int iterationsUsed,
+        AgentTokenUsage? tokenUsage)
+    {
+        if (request.ForceFinalize)
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent returned 'needs_more_info' even though ForceFinalize was requested.");
+        }
+
+        var questions = TryGetStringArray(root, "questions");
+        if (questions.Count == 0)
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent returned status 'needs_more_info' without any questions.");
+        }
+
+        return new GrillTurnResult(
+            Status: GrillTurnStatus.NeedsMoreInfo,
+            Questions: questions,
+            Draft: null,
+            IterationsUsed: iterationsUsed,
+            TokenUsage: tokenUsage,
+            ErrorMessage: null);
+    }
+
+    private static GrillTurnResult ParseReadyToDraft(
+        JsonElement root,
+        GrillSessionRequest request,
+        int iterationsUsed,
+        AgentTokenUsage? tokenUsage)
+    {
+        var specMarkdown = TryGetString(root, "spec_markdown", "specMarkdown");
+        var adrMarkdown = TryGetString(root, "adr_markdown", "adrMarkdown");
+        var summary = TryGetString(root, "summary");
+
+        if (string.IsNullOrWhiteSpace(specMarkdown) || string.IsNullOrWhiteSpace(adrMarkdown))
+        {
+            return CreateFailedResult(
+                iterationsUsed,
+                tokenUsage,
+                "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown' or 'adr_markdown'.");
+        }
+
+        var effectiveSummary = string.IsNullOrWhiteSpace(summary)
+            ? $"Drafted Spec and ADR for '{request.WorkItemId}' ({request.Title})."
+            : summary.Trim();
+
+        return new GrillTurnResult(
+            Status: GrillTurnStatus.ReadyToDraft,
+            Questions: [],
+            Draft: new GrillDraft(specMarkdown.Trim(), adrMarkdown.Trim(), effectiveSummary),
+            IterationsUsed: iterationsUsed,
+            TokenUsage: tokenUsage,
+            ErrorMessage: null);
     }
 
     private static string? ExtractJsonPayload(string rawText)
@@ -394,31 +418,38 @@ public sealed class NativeGrillAgent : IGrillAgent
         return null;
     }
 
-    private static IReadOnlyList<string> TryGetStringArray(JsonElement obj, string name)
+    private static List<string> TryGetStringArray(JsonElement obj, string name)
     {
         foreach (var property in obj.EnumerateObject())
         {
             if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)
                 && property.Value.ValueKind == JsonValueKind.Array)
             {
-                var items = new List<string>();
-                foreach (var element in property.Value.EnumerateArray())
-                {
-                    if (element.ValueKind == JsonValueKind.String)
-                    {
-                        var text = element.GetString()?.Trim();
-                        if (!string.IsNullOrWhiteSpace(text))
-                        {
-                            items.Add(text);
-                        }
-                    }
-                }
-
-                return items;
+                return ExtractNonEmptyStrings(property.Value);
             }
         }
 
         return [];
+    }
+
+    private static List<string> ExtractNonEmptyStrings(JsonElement arrayElement)
+    {
+        var items = new List<string>();
+        foreach (var element in arrayElement.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var text = element.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                items.Add(text);
+            }
+        }
+
+        return items;
     }
 
     private static GrillTurnResult CreateFailedResult(

@@ -33,188 +33,222 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         cancellationToken.ThrowIfCancellationRequested();
 
         var stopwatch = Stopwatch.StartNew();
+        if (!TryResolveExecution(request, out var execution, out var validationError))
+        {
+            stopwatch.Stop();
+            return CreateControlledFailure(
+                execution.StepName,
+                execution.CommandHeader,
+                stopwatch.Elapsed,
+                validationError!);
+        }
+
+        using var process = TryStartProcess(execution, out var startError);
+        if (process is null)
+        {
+            stopwatch.Stop();
+            return CreateControlledFailure(
+                execution.StepName,
+                execution.CommandHeader,
+                stopwatch.Elapsed,
+                startError!);
+        }
+
+        var (timedOut, exitCode, stdout, stderr) = await WaitForProcessCompletionAsync(
+            process,
+            execution,
+            cancellationToken).ConfigureAwait(false);
+
+        stopwatch.Stop();
+        var succeeded = !timedOut && exitCode == 0;
+
+        var outcome = new StepExecutionOutcome
+        {
+            WorkItemId = request.WorkItemId,
+            StepName = execution.StepName,
+            CommandHeader = execution.CommandHeader,
+            WorkingDirectory = execution.WorkingDirectory,
+            Succeeded = succeeded,
+            ExitCode = exitCode,
+            TimedOut = timedOut,
+            Duration = stopwatch.Elapsed,
+            Stdout = stdout,
+            Stderr = stderr
+        };
+
+        var (logFilePath, logWriteError) = await TryWriteLogAsync(outcome).ConfigureAwait(false);
+        var summary = BuildSummary(outcome, logFilePath, logWriteError);
+
+        return new VerificationStepResult(
+            StepName: outcome.StepName,
+            CommandHeader: outcome.CommandHeader,
+            Succeeded: outcome.Succeeded,
+            ExitCode: outcome.ExitCode,
+            TimedOut: outcome.TimedOut,
+            Duration: outcome.Duration,
+            Summary: summary,
+            LogFilePath: logFilePath,
+            LogWriteError: logWriteError);
+    }
+
+    private bool TryResolveExecution(
+        VerificationStepRequest request,
+        out ResolvedStepExecution execution,
+        out string? failureReason)
+    {
         var stepName = string.IsNullOrWhiteSpace(request.Step.Name) ? "step" : request.Step.Name.Trim();
         var executable = request.Step.Executable?.Trim() ?? string.Empty;
         var arguments = request.Step.Arguments ?? [];
         var commandHeader = BuildCommandHeader(executable, arguments);
+        var effectiveTimeout = request.Timeout ?? request.Step.Timeout ?? _options.DefaultTimeout;
+
+        execution = new ResolvedStepExecution(stepName, executable, arguments, commandHeader, string.Empty, effectiveTimeout);
 
         if (string.IsNullOrWhiteSpace(executable))
         {
-            stopwatch.Stop();
-            return CreateControlledFailure(
-                stepName,
-                commandHeader,
-                stopwatch.Elapsed,
-                "Verification step executable must not be empty.");
+            failureReason = "Verification step executable must not be empty.";
+            return false;
         }
 
-        var effectiveTimeout = request.Timeout ?? request.Step.Timeout ?? _options.DefaultTimeout;
         if (effectiveTimeout <= TimeSpan.Zero)
         {
-            stopwatch.Stop();
-            return CreateControlledFailure(
-                stepName,
-                commandHeader,
-                stopwatch.Elapsed,
-                "Configured verification timeout must be greater than zero.");
+            failureReason = "Configured verification timeout must be greater than zero.";
+            return false;
         }
 
-        string resolvedWorkingDirectory;
+        if (!TryResolveWorkingDirectory(request.Target.WorkingDirectory, out var resolvedWorkingDirectory, out failureReason))
+        {
+            return false;
+        }
+
+        if (!TryValidateTargetPath(resolvedWorkingDirectory, request.Target.TargetPath, out failureReason))
+        {
+            return false;
+        }
+
+        execution = execution with { WorkingDirectory = resolvedWorkingDirectory };
+        failureReason = null;
+        return true;
+    }
+
+    private bool TryResolveWorkingDirectory(string workingDirectory, out string resolvedWorkingDirectory, out string? failureReason)
+    {
         try
         {
-            resolvedWorkingDirectory = _workspaceGuard.ResolveDirectory(request.Target.WorkingDirectory);
+            resolvedWorkingDirectory = _workspaceGuard.ResolveDirectory(workingDirectory);
         }
         catch (Exception ex) when (ex is PathTraversalException or ArgumentException or NotSupportedException or PathTooLongException)
         {
-            stopwatch.Stop();
-            return CreateControlledFailure(
-                stepName,
-                commandHeader,
-                stopwatch.Elapsed,
-                $"Invalid WorkingDirectory '{request.Target.WorkingDirectory}': {ex.Message}");
+            resolvedWorkingDirectory = string.Empty;
+            failureReason = $"Invalid WorkingDirectory '{workingDirectory}': {ex.Message}";
+            return false;
         }
 
         if (!Directory.Exists(resolvedWorkingDirectory))
         {
-            stopwatch.Stop();
-            return CreateControlledFailure(
-                stepName,
-                commandHeader,
-                stopwatch.Elapsed,
-                $"WorkingDirectory does not exist: '{request.Target.WorkingDirectory}'.");
+            failureReason = $"WorkingDirectory does not exist: '{workingDirectory}'.";
+            return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Target.TargetPath))
+        failureReason = null;
+        return true;
+    }
+
+    private bool TryValidateTargetPath(string resolvedWorkingDirectory, string? targetPath, out string? failureReason)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
         {
-            try
-            {
-                _ = _workspaceGuard.ResolveWithinRoot(resolvedWorkingDirectory, request.Target.TargetPath);
-            }
-            catch (Exception ex) when (ex is PathTraversalException or ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                stopwatch.Stop();
-                return CreateControlledFailure(
-                    stepName,
-                    commandHeader,
-                    stopwatch.Elapsed,
-                    $"Invalid TargetPath '{request.Target.TargetPath}': {ex.Message}");
-            }
+            failureReason = null;
+            return true;
         }
 
+        try
+        {
+            _ = _workspaceGuard.ResolveWithinRoot(resolvedWorkingDirectory, targetPath);
+            failureReason = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is PathTraversalException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            failureReason = $"Invalid TargetPath '{targetPath}': {ex.Message}";
+            return false;
+        }
+    }
+
+    private static Process? TryStartProcess(ResolvedStepExecution execution, out string? failureReason)
+    {
         var startInfo = new ProcessStartInfo
         {
-            FileName = executable,
-            WorkingDirectory = resolvedWorkingDirectory,
+            FileName = execution.Executable,
+            WorkingDirectory = execution.WorkingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
 
-        foreach (var argument in arguments)
+        foreach (var argument in execution.Arguments)
         {
             startInfo.ArgumentList.Add(argument);
         }
 
-        using var process = new Process { StartInfo = startInfo };
-
+        var process = new Process { StartInfo = startInfo };
         try
         {
             if (!process.Start())
             {
-                stopwatch.Stop();
-                return CreateControlledFailure(
-                    stepName,
-                    commandHeader,
-                    stopwatch.Elapsed,
-                    $"Failed to start process '{executable}'.");
+                process.Dispose();
+                failureReason = $"Failed to start process '{execution.Executable}'.";
+                return null;
             }
+
+            failureReason = null;
+            return process;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or FileNotFoundException)
         {
-            stopwatch.Stop();
-            return CreateControlledFailure(
-                stepName,
-                commandHeader,
-                stopwatch.Elapsed,
-                $"Failed to start process '{executable}': {ex.Message}");
+            process.Dispose();
+            failureReason = $"Failed to start process '{execution.Executable}': {ex.Message}";
+            return null;
         }
+    }
 
+    private static async Task<(bool TimedOut, int? ExitCode, string Stdout, string Stderr)> WaitForProcessCompletionAsync(
+        Process process,
+        ResolvedStepExecution execution,
+        CancellationToken cancellationToken)
+    {
         // Start reading stdout/stderr asynchronously before WaitForExitAsync to prevent pipe buffer deadlocks.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
-        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var timeoutCts = new CancellationTokenSource(execution.Timeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-        var timedOut = false;
-        int? exitCode = null;
-        string stdout;
-        string stderr;
 
         try
         {
             await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
-            exitCode = process.ExitCode;
+            var exitCode = process.ExitCode;
 
             await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
-            stdout = stdoutTask.Result;
-            stderr = stderrTask.Result;
+            return (false, exitCode, stdoutTask.Result, stderrTask.Result);
         }
         catch (OperationCanceledException)
         {
             TryKillProcessTree(process);
             await WaitBrieflyAfterKillAsync(process).ConfigureAwait(false);
 
-            (stdout, stderr) = await DrainOutputWithTimeoutAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+            var (stdout, stderr) = await DrainOutputWithTimeoutAsync(stdoutTask, stderrTask).ConfigureAwait(false);
 
             if (cancellationToken.IsCancellationRequested)
             {
                 throw new OperationCanceledException(
-                    $"Verification step '{stepName}' was cancelled.",
+                    $"Verification step '{execution.StepName}' was cancelled.",
                     cancellationToken);
             }
 
-            timedOut = true;
+            return (true, null, stdout, stderr);
         }
-
-        stopwatch.Stop();
-        var succeeded = !timedOut && exitCode == 0;
-
-        var (logFilePath, logWriteError) = await TryWriteLogAsync(
-            request.WorkItemId,
-            stepName,
-            commandHeader,
-            resolvedWorkingDirectory,
-            succeeded,
-            exitCode,
-            timedOut,
-            stopwatch.Elapsed,
-            stdout,
-            stderr).ConfigureAwait(false);
-
-        var summary = BuildSummary(
-            stepName,
-            commandHeader,
-            succeeded,
-            exitCode,
-            timedOut,
-            stopwatch.Elapsed,
-            stdout,
-            stderr,
-            logFilePath,
-            logWriteError);
-
-        return new VerificationStepResult(
-            StepName: stepName,
-            CommandHeader: commandHeader,
-            Succeeded: succeeded,
-            ExitCode: exitCode,
-            TimedOut: timedOut,
-            Duration: stopwatch.Elapsed,
-            Summary: summary,
-            LogFilePath: logFilePath,
-            LogWriteError: logWriteError);
     }
 
     private static void TryKillProcessTree(Process process)
@@ -279,44 +313,38 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         return (stdout, stderr);
     }
 
-    private async Task<(string? LogFilePath, string? LogWriteError)> TryWriteLogAsync(
-        string workItemId,
-        string stepName,
-        string commandHeader,
-        string workingDirectory,
-        bool succeeded,
-        int? exitCode,
-        bool timedOut,
-        TimeSpan duration,
-        string stdout,
-        string stderr)
+    private async Task<(string? LogFilePath, string? LogWriteError)> TryWriteLogAsync(StepExecutionOutcome outcome)
     {
         try
         {
             var logGuard = new SafePathGuard(_options.LogDirectory);
             Directory.CreateDirectory(logGuard.RootDirectory);
 
-            var safeWorkItem = SanitizeIdentifier(workItemId, "workitem");
-            var safeStep = SanitizeIdentifier(stepName, "step");
+            var safeWorkItem = SanitizeIdentifier(outcome.WorkItemId, "workitem");
+            var safeStep = SanitizeIdentifier(outcome.StepName, "step");
             var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
             var uniqueSuffix = Guid.NewGuid().ToString("N")[..8];
             var logFilePath = logGuard.ResolveSafeFileName($"{safeWorkItem}-{safeStep}-{timestamp}-{uniqueSuffix}", ".log");
 
+            var exitCodeText = outcome.ExitCode.HasValue
+                ? outcome.ExitCode.Value.ToString(CultureInfo.InvariantCulture)
+                : "n/a";
+
             var builder = new StringBuilder();
-            builder.AppendLine($"WorkItemId: {workItemId}");
-            builder.AppendLine($"Step: {stepName}");
-            builder.AppendLine($"Command: {commandHeader}");
-            builder.AppendLine($"WorkingDirectory: {workingDirectory}");
-            builder.AppendLine($"Succeeded: {succeeded}");
-            builder.AppendLine($"ExitCode: {(exitCode.HasValue ? exitCode.Value.ToString(CultureInfo.InvariantCulture) : "n/a")}");
-            builder.AppendLine($"TimedOut: {timedOut}");
-            builder.AppendLine($"DurationMs: {duration.TotalMilliseconds.ToString("0.00", CultureInfo.InvariantCulture)}");
-            builder.AppendLine($"TimestampUtc: {DateTimeOffset.UtcNow:O}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"WorkItemId: {outcome.WorkItemId}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"Step: {outcome.StepName}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"Command: {outcome.CommandHeader}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"WorkingDirectory: {outcome.WorkingDirectory}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"Succeeded: {outcome.Succeeded}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"ExitCode: {exitCodeText}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"TimedOut: {outcome.TimedOut}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"DurationMs: {outcome.Duration.TotalMilliseconds.ToString("0.00", CultureInfo.InvariantCulture)}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"TimestampUtc: {DateTimeOffset.UtcNow:O}");
             builder.AppendLine();
             builder.AppendLine("=== STDOUT ===");
-            builder.AppendLine(stdout);
+            builder.AppendLine(outcome.Stdout);
             builder.AppendLine("=== STDERR ===");
-            builder.AppendLine(stderr);
+            builder.AppendLine(outcome.Stderr);
 
             await File.WriteAllTextAsync(logFilePath, builder.ToString(), Encoding.UTF8).ConfigureAwait(false);
             return (logFilePath, null);
@@ -350,37 +378,25 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
             LogWriteError: null);
     }
 
-    private string BuildSummary(
-        string stepName,
-        string commandHeader,
-        bool succeeded,
-        int? exitCode,
-        bool timedOut,
-        TimeSpan duration,
-        string stdout,
-        string stderr,
-        string? logFilePath,
-        string? logWriteError)
+    private string BuildSummary(StepExecutionOutcome outcome, string? logFilePath, string? logWriteError)
     {
-        var status = timedOut ? "TIMED_OUT" : succeeded ? "SUCCEEDED" : "FAILED";
-        var exitText = exitCode.HasValue ? exitCode.Value.ToString(CultureInfo.InvariantCulture) : "n/a";
-        var durationText = duration.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture);
+        var status = FormatStatus(outcome.TimedOut, outcome.Succeeded);
+        var exitText = outcome.ExitCode.HasValue
+            ? outcome.ExitCode.Value.ToString(CultureInfo.InvariantCulture)
+            : "n/a";
+        var durationText = outcome.Duration.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture);
 
-        var header = $"[{stepName}] {status} (exit={exitText}, duration={durationText}s) | cmd: {commandHeader}";
-        var logRef = !string.IsNullOrWhiteSpace(logFilePath)
-            ? $" | log: {logFilePath}"
-            : !string.IsNullOrWhiteSpace(logWriteError)
-                ? $" | log_error: {Truncate(logWriteError, 120)}"
-                : string.Empty;
+        var header = $"[{outcome.StepName}] {status} (exit={exitText}, duration={durationText}s) | cmd: {outcome.CommandHeader}";
+        var logRef = FormatLogReference(logFilePath, logWriteError);
 
-        if (succeeded)
+        if (outcome.Succeeded)
         {
             return header + logRef;
         }
 
-        var diagnostic = timedOut
+        var diagnostic = outcome.TimedOut
             ? "Process exceeded configured timeout and entire process tree was terminated."
-            : ExtractConciseDiagnostic(stdout, stderr);
+            : ExtractConciseDiagnostic(outcome.Stdout, outcome.Stderr);
 
         if (string.IsNullOrWhiteSpace(diagnostic))
         {
@@ -390,6 +406,31 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         var availableForDiagnostic = Math.Max(64, _options.MaxSummaryLength - header.Length - " | diagnostic: ".Length);
         var boundedDiagnostic = Truncate(diagnostic, availableForDiagnostic);
         return $"{header} | diagnostic: {boundedDiagnostic}{logRef}";
+    }
+
+    private static string FormatStatus(bool timedOut, bool succeeded)
+    {
+        if (timedOut)
+        {
+            return "TIMED_OUT";
+        }
+
+        return succeeded ? "SUCCEEDED" : "FAILED";
+    }
+
+    private static string FormatLogReference(string? logFilePath, string? logWriteError)
+    {
+        if (!string.IsNullOrWhiteSpace(logFilePath))
+        {
+            return $" | log: {logFilePath}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(logWriteError))
+        {
+            return $" | log_error: {Truncate(logWriteError, 120)}";
+        }
+
+        return string.Empty;
     }
 
     private string ExtractConciseDiagnostic(string stdout, string stderr)
@@ -513,5 +554,27 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         }
 
         return string.Concat(text.AsSpan(0, maxLength - 3), "...");
+    }
+
+    private sealed record ResolvedStepExecution(
+        string StepName,
+        string Executable,
+        IReadOnlyList<string> Arguments,
+        string CommandHeader,
+        string WorkingDirectory,
+        TimeSpan Timeout);
+
+    private sealed class StepExecutionOutcome
+    {
+        public required string WorkItemId { get; init; }
+        public required string StepName { get; init; }
+        public required string CommandHeader { get; init; }
+        public required string WorkingDirectory { get; init; }
+        public required bool Succeeded { get; init; }
+        public required int? ExitCode { get; init; }
+        public required bool TimedOut { get; init; }
+        public required TimeSpan Duration { get; init; }
+        public required string Stdout { get; init; }
+        public required string Stderr { get; init; }
     }
 }

@@ -7,32 +7,20 @@ public sealed class WorkItemContext
     private readonly List<StateTransition> _transitionHistory;
     private readonly List<VerificationTarget> _verificationTargets;
 
-    private WorkItemContext(
-        string id,
-        string title,
-        WorkItemState state,
-        int attemptCount,
-        int maxAttempts,
-        string? specPath,
-        string? adrPath,
-        bool isSpecApproved,
-        string? lastFailureReason,
-        AcceptanceEvidence? evidence,
-        IEnumerable<StateTransition> transitionHistory,
-        IEnumerable<VerificationTarget>? verificationTargets = null)
+    private WorkItemContext(WorkItemSnapshot snapshot)
     {
-        Id = id;
-        Title = title;
-        State = state;
-        AttemptCount = attemptCount;
-        MaxAttempts = maxAttempts;
-        SpecPath = specPath;
-        AdrPath = adrPath;
-        IsSpecApproved = isSpecApproved;
-        LastFailureReason = lastFailureReason;
-        Evidence = evidence;
-        _transitionHistory = [.. transitionHistory];
-        _verificationTargets = verificationTargets is null ? [] : [.. verificationTargets];
+        Id = snapshot.Id;
+        Title = snapshot.Title;
+        State = snapshot.State;
+        AttemptCount = snapshot.AttemptCount;
+        MaxAttempts = snapshot.MaxAttempts;
+        SpecPath = snapshot.SpecPath;
+        AdrPath = snapshot.AdrPath;
+        IsSpecApproved = snapshot.IsSpecApproved;
+        LastFailureReason = snapshot.LastFailureReason;
+        Evidence = snapshot.Evidence;
+        _transitionHistory = snapshot.TransitionHistory is null ? [] : [.. snapshot.TransitionHistory];
+        _verificationTargets = snapshot.VerificationTargets is null ? [] : [.. snapshot.VerificationTargets];
     }
 
     public string Id { get; }
@@ -77,19 +65,21 @@ public sealed class WorkItemContext
             throw new ArgumentOutOfRangeException(nameof(maxAttempts), "MaxAttempts must be at least 1.");
         }
 
-        return new WorkItemContext(
-            id: id.Trim(),
-            title: title.Trim(),
-            state: WorkItemState.Draft,
-            attemptCount: 0,
-            maxAttempts: maxAttempts,
-            specPath: null,
-            adrPath: null,
-            isSpecApproved: false,
-            lastFailureReason: null,
-            evidence: null,
-            transitionHistory: [],
-            verificationTargets: verificationTargets);
+        var initialSnapshot = new WorkItemSnapshot(
+            Id: id.Trim(),
+            Title: title.Trim(),
+            State: WorkItemState.Draft,
+            AttemptCount: 0,
+            MaxAttempts: maxAttempts,
+            SpecPath: null,
+            AdrPath: null,
+            IsSpecApproved: false,
+            LastFailureReason: null,
+            Evidence: null,
+            TransitionHistory: [],
+            VerificationTargets: verificationTargets is null ? null : [.. verificationTargets]);
+
+        return new WorkItemContext(initialSnapshot);
     }
 
     public void ConfigureVerificationTargets(IEnumerable<VerificationTarget> targets)
@@ -130,19 +120,7 @@ public sealed class WorkItemContext
             throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot AttemptCount must not be negative.");
         }
 
-        return new WorkItemContext(
-            id: snapshot.Id,
-            title: snapshot.Title,
-            state: snapshot.State,
-            attemptCount: snapshot.AttemptCount,
-            maxAttempts: snapshot.MaxAttempts,
-            specPath: snapshot.SpecPath,
-            adrPath: snapshot.AdrPath,
-            isSpecApproved: snapshot.IsSpecApproved,
-            lastFailureReason: snapshot.LastFailureReason,
-            evidence: snapshot.Evidence,
-            transitionHistory: snapshot.TransitionHistory ?? [],
-            verificationTargets: snapshot.VerificationTargets);
+        return new WorkItemContext(snapshot);
     }
 
     public WorkItemSnapshot ToSnapshot() => new(

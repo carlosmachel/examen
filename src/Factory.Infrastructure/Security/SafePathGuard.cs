@@ -75,9 +75,7 @@ public sealed class SafePathGuard : IWorkspacePathGuard
                 $"Invalid identifier '{identifier}': path separators, traversal tokens, or invalid filename characters are forbidden.");
         }
 
-        var normalizedExtension = string.IsNullOrEmpty(extension)
-            ? string.Empty
-            : extension.StartsWith('.') ? extension : "." + extension;
+        var normalizedExtension = NormalizeExtension(extension);
 
         return ResolvePath(identifier + normalizedExtension);
     }
@@ -148,41 +146,22 @@ public sealed class SafePathGuard : IWorkspacePathGuard
         string.Equals(normalizedFullPath, _normalizedRoot, _pathComparison)
         || normalizedFullPath.StartsWith(_normalizedRootWithSeparator, _pathComparison);
 
+    private static string NormalizeExtension(string extension)
+    {
+        if (string.IsNullOrEmpty(extension))
+        {
+            return string.Empty;
+        }
+
+        return extension.StartsWith('.') ? extension : "." + extension;
+    }
+
     private void EnsureNoSymlinkEscape(string normalizedFullPath, string originalInput)
     {
         var current = normalizedFullPath;
         while (!string.IsNullOrEmpty(current) && IsWithinRoot(current))
         {
-            if (Directory.Exists(current))
-            {
-                var linkTarget = Directory.ResolveLinkTarget(current, returnFinalTarget: true);
-                if (linkTarget is not null)
-                {
-                    var resolvedLink = Path.GetFullPath(linkTarget.FullName)
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (!IsWithinRoot(resolvedLink))
-                    {
-                        throw new PathTraversalException(
-                            originalInput,
-                            $"Symlink escape detected: '{originalInput}' resolves outside root '{_normalizedRoot}'.");
-                    }
-                }
-            }
-            else if (File.Exists(current))
-            {
-                var linkTarget = File.ResolveLinkTarget(current, returnFinalTarget: true);
-                if (linkTarget is not null)
-                {
-                    var resolvedLink = Path.GetFullPath(linkTarget.FullName)
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (!IsWithinRoot(resolvedLink))
-                    {
-                        throw new PathTraversalException(
-                            originalInput,
-                            $"Symlink escape detected: '{originalInput}' resolves outside root '{_normalizedRoot}'.");
-                    }
-                }
-            }
+            EnsureLinkTargetWithinRoot(current, originalInput);
 
             if (string.Equals(current, _normalizedRoot, _pathComparison))
             {
@@ -191,5 +170,38 @@ public sealed class SafePathGuard : IWorkspacePathGuard
 
             current = Path.GetDirectoryName(current);
         }
+    }
+
+    private void EnsureLinkTargetWithinRoot(string currentPath, string originalInput)
+    {
+        var linkTarget = ResolveLinkTargetIfPresent(currentPath);
+        if (linkTarget is null)
+        {
+            return;
+        }
+
+        var resolvedLink = Path.GetFullPath(linkTarget.FullName)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!IsWithinRoot(resolvedLink))
+        {
+            throw new PathTraversalException(
+                originalInput,
+                $"Symlink escape detected: '{originalInput}' resolves outside root '{_normalizedRoot}'.");
+        }
+    }
+
+    private static FileSystemInfo? ResolveLinkTargetIfPresent(string currentPath)
+    {
+        if (Directory.Exists(currentPath))
+        {
+            return Directory.ResolveLinkTarget(currentPath, returnFinalTarget: true);
+        }
+
+        if (File.Exists(currentPath))
+        {
+            return File.ResolveLinkTarget(currentPath, returnFinalTarget: true);
+        }
+
+        return null;
     }
 }

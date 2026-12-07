@@ -136,82 +136,18 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync(nextStepMessage).ConfigureAwait(false);
     }
 
-    public async Task WriteRunSummaryAsync(WorkItemContext result, bool useStub)
+    public Task WriteRunSummaryAsync(WorkItemContext result, bool useStub)
     {
         if (_ansiConsole is not null)
         {
-            var stateColor = result.State == WorkItemState.AwaitingAcceptance ? "green" : "yellow";
-            var table = new Table().NoBorder().HideHeaders();
-            table.AddColumn("Key");
-            table.AddColumn("Value");
-            table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(result.Id)}[/]");
-            table.AddRow("[grey]Mode[/]", useStub ? "stub" : "native-llm");
-            table.AddRow("[grey]State[/]", $"[bold {stateColor}]{result.State}[/]");
-            table.AddRow("[grey]Attempts[/]", $"{result.AttemptCount}/{result.MaxAttempts}");
-
-            if (result.Evidence is not null)
-            {
-                table.AddRow(
-                    "[grey]Evidence[/]",
-                    $"Build={result.Evidence.BuildSucceeded}, Tests={result.Evidence.TestsSucceeded}, Sufficient={result.Evidence.IsSufficientForAcceptance}");
-                table.AddRow("[grey]DiffSummary[/]", Markup.Escape(result.Evidence.DiffSummary));
-                if (result.Evidence.VerificationSteps is { Count: > 0 })
-                {
-                    foreach (var step in result.Evidence.VerificationSteps)
-                    {
-                        table.AddRow(
-                            $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
-                            $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
-                    }
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(result.LastFailureReason))
-            {
-                table.AddRow("[grey]LastFailure[/]", $"[red]{Markup.Escape(result.LastFailureReason)}[/]");
-            }
-
-            var panel = new Panel(table)
-            {
-                Header = new PanelHeader($"[bold cyan] Run Summary ({Markup.Escape(result.Id)}) [/]"),
-                Border = BoxBorder.Rounded,
-                Expand = true
-            };
-
-            _ansiConsole.WriteLine();
-            _ansiConsole.Write(panel);
-            return;
+            WriteRunSummaryAnsi(_ansiConsole, result, useStub);
+            return Task.CompletedTask;
         }
 
-        await _stdout.WriteLineAsync($"Run finished for '{result.Id}'.").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"  State:    {result.State}").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"  Attempts: {result.AttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
-
-        if (result.Evidence is not null)
-        {
-            await _stdout.WriteLineAsync($"  Evidence: Build={result.Evidence.BuildSucceeded}, Tests={result.Evidence.TestsSucceeded}, Sufficient={result.Evidence.IsSufficientForAcceptance}")
-                .ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(result.Evidence.DiffSummary))
-            {
-                await _stdout.WriteLineAsync($"  DiffSummary: {result.Evidence.DiffSummary}").ConfigureAwait(false);
-            }
-
-            if (result.Evidence.VerificationSteps is { Count: > 0 })
-            {
-                foreach (var step in result.Evidence.VerificationSteps)
-                {
-                    await _stdout.WriteLineAsync($"    - [{step.StepName}] Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={step.LogFilePath ?? "(none)"}")
-                        .ConfigureAwait(false);
-                }
-            }
-        }
-        else if (!string.IsNullOrWhiteSpace(result.LastFailureReason))
-        {
-            await _stdout.WriteLineAsync($"  LastFailureReason: {result.LastFailureReason}").ConfigureAwait(false);
-        }
+        return WriteRunSummaryPlainAsync(result, useStub);
     }
 
-    public async Task WriteStatusAsync(WorkItemContext item)
+    public Task WriteStatusAsync(WorkItemContext item)
     {
         var targetsSummary = item.VerificationTargets.Count == 0
             ? "(default)"
@@ -219,51 +155,91 @@ internal sealed class CliConsoleRenderer
 
         if (_ansiConsole is not null)
         {
-            var table = new Table().NoBorder().HideHeaders();
-            table.AddColumn("Key");
-            table.AddColumn("Value");
-            table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(item.Id)}[/] — {Markup.Escape(item.Title)}");
-            table.AddRow("[grey]State[/]", $"[bold cyan]{item.State}[/]");
-            table.AddRow("[grey]Attempts[/]", $"{item.AttemptCount}/{item.MaxAttempts}");
-            table.AddRow("[grey]SpecPath[/]", Markup.Escape(item.SpecPath ?? "(none)"));
-            table.AddRow("[grey]AdrPath[/]", Markup.Escape(item.AdrPath ?? "(none)"));
-            table.AddRow("[grey]Targets[/]", Markup.Escape(targetsSummary));
-
-            if (!string.IsNullOrWhiteSpace(item.LastFailureReason))
-            {
-                table.AddRow("[grey]LastFailure[/]", $"[yellow]{Markup.Escape(item.LastFailureReason)}[/]");
-            }
-
-            if (item.Evidence is not null)
-            {
-                table.AddRow(
-                    "[grey]Evidence[/]",
-                    $"Build={item.Evidence.BuildSucceeded}, Tests={item.Evidence.TestsSucceeded} (Collected {item.Evidence.CollectedAtUtc:O})");
-                table.AddRow("[grey]DiffSummary[/]", Markup.Escape(item.Evidence.DiffSummary));
-                table.AddRow("[grey]ExecOutput[/]", Markup.Escape(item.Evidence.ExecutionOutput));
-
-                if (item.Evidence.VerificationSteps is { Count: > 0 })
-                {
-                    foreach (var step in item.Evidence.VerificationSteps)
-                    {
-                        table.AddRow(
-                            $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
-                            $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
-                    }
-                }
-            }
-
-            var panel = new Panel(table)
-            {
-                Header = new PanelHeader($"[bold cyan] WorkItem Status: {Markup.Escape(item.Id)} [/]"),
-                Border = BoxBorder.Rounded,
-                Expand = true
-            };
-
-            _ansiConsole.Write(panel);
-            return;
+            WriteStatusAnsi(_ansiConsole, item, targetsSummary);
+            return Task.CompletedTask;
         }
 
+        return WriteStatusPlainAsync(item, targetsSummary);
+    }
+
+    private static void WriteRunSummaryAnsi(IAnsiConsole ansiConsole, WorkItemContext result, bool useStub)
+    {
+        var stateColor = result.State == WorkItemState.AwaitingAcceptance ? "green" : "yellow";
+        var table = CreateKeyValueTable();
+        table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(result.Id)}[/]");
+        table.AddRow("[grey]Mode[/]", useStub ? "stub" : "native-llm");
+        table.AddRow("[grey]State[/]", $"[bold {stateColor}]{result.State}[/]");
+        table.AddRow("[grey]Attempts[/]", $"{result.AttemptCount}/{result.MaxAttempts}");
+
+        if (result.Evidence is not null)
+        {
+            AddAnsiRunEvidenceRows(table, result.Evidence);
+        }
+        else if (!string.IsNullOrWhiteSpace(result.LastFailureReason))
+        {
+            table.AddRow("[grey]LastFailure[/]", $"[red]{Markup.Escape(result.LastFailureReason)}[/]");
+        }
+
+        var panel = new Panel(table)
+        {
+            Header = new PanelHeader($"[bold cyan] Run Summary ({Markup.Escape(result.Id)}) [/]"),
+            Border = BoxBorder.Rounded,
+            Expand = true
+        };
+
+        ansiConsole.WriteLine();
+        ansiConsole.Write(panel);
+    }
+
+    private async Task WriteRunSummaryPlainAsync(WorkItemContext result, bool useStub)
+    {
+        await _stdout.WriteLineAsync($"Run finished for '{result.Id}'.").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  State:    {result.State}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  Attempts: {result.AttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
+
+        if (result.Evidence is not null)
+        {
+            await WritePlainRunEvidenceAsync(result.Evidence).ConfigureAwait(false);
+        }
+        else if (!string.IsNullOrWhiteSpace(result.LastFailureReason))
+        {
+            await _stdout.WriteLineAsync($"  LastFailureReason: {result.LastFailureReason}").ConfigureAwait(false);
+        }
+    }
+
+    private static void WriteStatusAnsi(IAnsiConsole ansiConsole, WorkItemContext item, string targetsSummary)
+    {
+        var table = CreateKeyValueTable();
+        table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(item.Id)}[/] — {Markup.Escape(item.Title)}");
+        table.AddRow("[grey]State[/]", $"[bold cyan]{item.State}[/]");
+        table.AddRow("[grey]Attempts[/]", $"{item.AttemptCount}/{item.MaxAttempts}");
+        table.AddRow("[grey]SpecPath[/]", Markup.Escape(item.SpecPath ?? "(none)"));
+        table.AddRow("[grey]AdrPath[/]", Markup.Escape(item.AdrPath ?? "(none)"));
+        table.AddRow("[grey]Targets[/]", Markup.Escape(targetsSummary));
+
+        if (!string.IsNullOrWhiteSpace(item.LastFailureReason))
+        {
+            table.AddRow("[grey]LastFailure[/]", $"[yellow]{Markup.Escape(item.LastFailureReason)}[/]");
+        }
+
+        if (item.Evidence is not null)
+        {
+            AddAnsiStatusEvidenceRows(table, item.Evidence);
+        }
+
+        var panel = new Panel(table)
+        {
+            Header = new PanelHeader($"[bold cyan] WorkItem Status: {Markup.Escape(item.Id)} [/]"),
+            Border = BoxBorder.Rounded,
+            Expand = true
+        };
+
+        ansiConsole.Write(panel);
+    }
+
+    private async Task WriteStatusPlainAsync(WorkItemContext item, string targetsSummary)
+    {
         await _stdout.WriteLineAsync($"WorkItem: {item.Id} - {item.Title}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"State:    {item.State}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"Attempts: {item.AttemptCount}/{item.MaxAttempts}").ConfigureAwait(false);
@@ -278,20 +254,99 @@ internal sealed class CliConsoleRenderer
 
         if (item.Evidence is not null)
         {
-            await _stdout.WriteLineAsync($"AcceptanceEvidence (CollectedAtUtc={item.Evidence.CollectedAtUtc:O}):").ConfigureAwait(false);
-            await _stdout.WriteLineAsync($"  BuildSucceeded: {item.Evidence.BuildSucceeded}").ConfigureAwait(false);
-            await _stdout.WriteLineAsync($"  TestsSucceeded: {item.Evidence.TestsSucceeded}").ConfigureAwait(false);
-            await _stdout.WriteLineAsync($"  DiffSummary:    {item.Evidence.DiffSummary}").ConfigureAwait(false);
-            await _stdout.WriteLineAsync($"  ExecutionOutput: {item.Evidence.ExecutionOutput}").ConfigureAwait(false);
-            if (item.Evidence.VerificationSteps is { Count: > 0 })
-            {
-                await _stdout.WriteLineAsync("  VerificationSteps:").ConfigureAwait(false);
-                foreach (var step in item.Evidence.VerificationSteps)
-                {
-                    await _stdout.WriteLineAsync($"    - {step.StepName}: Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={step.LogFilePath ?? "(none)"}")
-                        .ConfigureAwait(false);
-                }
-            }
+            await WritePlainStatusEvidenceAsync(item.Evidence).ConfigureAwait(false);
+        }
+    }
+
+    private static Table CreateKeyValueTable()
+    {
+        var table = new Table().NoBorder().HideHeaders();
+        table.AddColumn("Key");
+        table.AddColumn("Value");
+        return table;
+    }
+
+    private static void AddAnsiRunEvidenceRows(Table table, AcceptanceEvidence evidence)
+    {
+        table.AddRow(
+            "[grey]Evidence[/]",
+            $"Build={evidence.BuildSucceeded}, Tests={evidence.TestsSucceeded}, Sufficient={evidence.IsSufficientForAcceptance}");
+        table.AddRow("[grey]DiffSummary[/]", Markup.Escape(evidence.DiffSummary));
+
+        if (evidence.VerificationSteps is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var step in evidence.VerificationSteps)
+        {
+            table.AddRow(
+                $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
+                $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
+        }
+    }
+
+    private async Task WritePlainRunEvidenceAsync(AcceptanceEvidence evidence)
+    {
+        await _stdout.WriteLineAsync($"  Evidence: Build={evidence.BuildSucceeded}, Tests={evidence.TestsSucceeded}, Sufficient={evidence.IsSufficientForAcceptance}")
+            .ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(evidence.DiffSummary))
+        {
+            await _stdout.WriteLineAsync($"  DiffSummary: {evidence.DiffSummary}").ConfigureAwait(false);
+        }
+
+        if (evidence.VerificationSteps is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var step in evidence.VerificationSteps)
+        {
+            await _stdout.WriteLineAsync($"    - [{step.StepName}] Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, Duration={step.Duration.TotalSeconds:0.00}s, Log={step.LogFilePath ?? "(none)"}")
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static void AddAnsiStatusEvidenceRows(Table table, AcceptanceEvidence evidence)
+    {
+        table.AddRow(
+            "[grey]Evidence[/]",
+            $"Build={evidence.BuildSucceeded}, Tests={evidence.TestsSucceeded} (Collected {evidence.CollectedAtUtc:O})");
+        table.AddRow("[grey]DiffSummary[/]", Markup.Escape(evidence.DiffSummary));
+        table.AddRow("[grey]ExecOutput[/]", Markup.Escape(evidence.ExecutionOutput));
+
+        if (evidence.VerificationSteps is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var step in evidence.VerificationSteps)
+        {
+            table.AddRow(
+                $"[grey]Step [[{Markup.Escape(step.StepName)}]][/]",
+                $"Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={Markup.Escape(step.LogFilePath ?? "(none)")}");
+        }
+    }
+
+    private async Task WritePlainStatusEvidenceAsync(AcceptanceEvidence evidence)
+    {
+        await _stdout.WriteLineAsync($"AcceptanceEvidence (CollectedAtUtc={evidence.CollectedAtUtc:O}):").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  BuildSucceeded: {evidence.BuildSucceeded}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  TestsSucceeded: {evidence.TestsSucceeded}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  DiffSummary:    {evidence.DiffSummary}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  ExecutionOutput: {evidence.ExecutionOutput}").ConfigureAwait(false);
+
+        if (evidence.VerificationSteps is not { Count: > 0 })
+        {
+            return;
+        }
+
+        await _stdout.WriteLineAsync("  VerificationSteps:").ConfigureAwait(false);
+        foreach (var step in evidence.VerificationSteps)
+        {
+            await _stdout.WriteLineAsync($"    - {step.StepName}: Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={step.LogFilePath ?? "(none)"}")
+                .ConfigureAwait(false);
         }
     }
 }

@@ -1,0 +1,48 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,slnx,xml}]
+indent_size = 2
+
+[*.cs]
+# File-scoped namespaces and clear C# style
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+
+[src/**/*.cs]
+# Cognitive complexity MUST stay enforced (default threshold 15); never disable S3776 in src/
+dotnet_diagnostic.S3776.severity = warning
+
+# Dead code, unused parameters, and design hygiene
+dotnet_diagnostic.S1144.severity = warning
+dotnet_diagnostic.S1481.severity = warning
+dotnet_diagnostic.S1172.severity = warning
+dotnet_diagnostic.S107.severity = warning
+
+# Technical CLI / non-localized application: localization resource tables are intentionally not used
+dotnet_diagnostic.CA1303.severity = none
+# Console/TextWriter technical CLI does not use Microsoft.Extensions.Logging ILogger delegates
+dotnet_diagnostic.CA1848.severity = none
+# Uniform ConfigureAwait(false) is not required in application-level CLI/console code without SynchronizationContext
+dotnet_diagnostic.CA2007.severity = none
+
+[tests/**/*.cs]
+# xUnit test naming convention uses underscores (Method_Scenario_Expected)
+dotnet_diagnostic.CA1707.severity = none
+# Tests do not require ConfigureAwait(false)
+dotnet_diagnostic.CA2007.severity = none
+# Test setup/fixture methods may have higher cognitive complexity and repeated array arguments
+dotnet_diagnostic.S3776.severity = none
+dotnet_diagnostic.CA1861.severity = none
+# xUnit helper assertions and exception checks may not be recognized directly by S2699
+dotnet_diagnostic.S2699.severity = none
+# Test fixtures intentionally create local files/process harnesses without localization
+dotnet_diagnostic.CA1303.severity = none
+dotnet_diagnostic.CA1848.severity = none

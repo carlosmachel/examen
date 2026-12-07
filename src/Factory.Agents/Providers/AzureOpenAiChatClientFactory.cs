@@ -45,7 +45,7 @@ public static class AzureOpenAiChatClientFactory
     {
         var baseUri = endpointUri.AbsoluteUri.EndsWith('/')
             ? endpointUri
-            : new Uri(endpointUri.AbsoluteUri + "/");
+            : new Uri($"{endpointUri.AbsoluteUri}/");
         var v1Endpoint = new Uri(baseUri, "openai/v1/");
         var clientOptions = new ResponsesClientOptions { Endpoint = v1Endpoint };
 

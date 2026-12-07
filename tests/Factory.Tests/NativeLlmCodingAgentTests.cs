@@ -40,7 +40,7 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
     public async Task ExecuteAsync_RunsToolCallWorkflow_UpdatesFiles_AndReturnsStructuredResult()
     {
         Directory.CreateDirectory(Path.Combine(_workspaceRoot, "src"));
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(_workspaceRoot, "src", "MathOps.cs"),
             "public static class MathOps\n{\n    public static int Add(int a, int b) => a - b;\n}\n");
 
@@ -229,7 +229,7 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
         var task = agent.ExecuteAsync(new AgentExecutionRequest(item, AttemptNumber: 1), cts.Token);
 
         await Task.Delay(80);
-        cts.Cancel();
+        await cts.CancelAsync();
 
         var result = await task;
 
@@ -296,13 +296,13 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(_workspaceRoot, "docs", "specs"));
         Directory.CreateDirectory(Path.Combine(_workspaceRoot, "docs", "adr"));
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(_workspaceRoot, "docs", "specs", "sample.md"),
             "# Spec: Real Feature\nMust parse XML .slnx files and emit Mermaid flowchart.");
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(_workspaceRoot, "docs", "adr", "003-native-coding-agent-and-aci.md"),
             "# ADR: XML Parser\nUse System.Xml.Linq.XDocument without external dependencies.");
-        File.WriteAllText(Path.Combine(_workspaceRoot, "Obsolete.txt"), "remove me");
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "Obsolete.txt"), "remove me");
 
         string? capturedPrompt = null;
         string? capturedInstructions = null;

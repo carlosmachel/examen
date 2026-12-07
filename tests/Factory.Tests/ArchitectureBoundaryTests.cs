@@ -157,4 +157,160 @@ public sealed class ArchitectureBoundaryTests
             Assert.DoesNotContain("AzureOpenAiOptions", param.ParameterType.FullName ?? string.Empty, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public void SourceCode_MustNotSuppressAnalyzers_AndEditorConfigMustKeepCognitiveComplexityEnforced()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var srcDir = Path.Combine(repoRoot, "src");
+        Assert.True(Directory.Exists(srcDir), $"Expected src directory at '{srcDir}'.");
+
+        var sourceFiles = Directory.GetFiles(srcDir, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        Assert.NotEmpty(sourceFiles);
+
+        var violations = new List<string>();
+        foreach (var file in sourceFiles)
+        {
+            var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            var isInProvidersDir = relativePath.StartsWith("src/Factory.Agents/Providers/", StringComparison.OrdinalIgnoreCase);
+            var lines = File.ReadAllLines(file);
+
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var lineNumber = i + 1;
+                var rawLine = lines[i];
+                var trimmed = rawLine.Trim();
+
+                if (TryExtractPragmaWarningDisableTargets(trimmed, out var disabledTargets))
+                {
+                    // Explicit, narrow allowlist: official [Experimental("OPENAI001")] Responses API in Factory.Agents/Providers only.
+                    var isAllowedOpenAiExperimental = isInProvidersDir
+                        && string.Equals(disabledTargets, "OPENAI001", StringComparison.Ordinal);
+
+                    if (!isAllowedOpenAiExperimental)
+                    {
+                        violations.Add(
+                            $"{relativePath}:{lineNumber}: Forbidden '#pragma warning disable' ({trimmed}). " +
+                            "Only '#pragma warning disable OPENAI001' strictly inside 'src/Factory.Agents/Providers/' is allowed.");
+                    }
+                }
+
+                if (ContainsSuppressMessageAttribute(trimmed))
+                {
+                    violations.Add(
+                        $"{relativePath}:{lineNumber}: Forbidden SuppressMessage attribute ({trimmed}). " +
+                        "Fix analyzer findings cleanly instead of suppressing them in src/.");
+                }
+            }
+        }
+
+        Assert.True(
+            violations.Count == 0,
+            "Analyzer suppression violations found in src/:" + Environment.NewLine + string.Join(Environment.NewLine, violations));
+
+        var editorConfigPath = Path.Combine(repoRoot, ".editorconfig");
+        Assert.True(File.Exists(editorConfigPath), $"Expected .editorconfig at '{editorConfigPath}'.");
+
+        var s3776Severity = ReadEditorConfigSetting(editorConfigPath, "[src/**/*.cs]", "dotnet_diagnostic.S3776.severity");
+        Assert.True(
+            string.Equals(s3776Severity, "warning", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(s3776Severity, "error", StringComparison.OrdinalIgnoreCase),
+            $"Expected .editorconfig section '[src/**/*.cs]' to enforce 'dotnet_diagnostic.S3776.severity = warning' (or 'error'), but found '{s3776Severity ?? "(missing)"}'.");
+    }
+
+    private static bool TryExtractPragmaWarningDisableTargets(string trimmedLine, out string targets)
+    {
+        targets = string.Empty;
+        if (!trimmedLine.StartsWith('#'))
+        {
+            return false;
+        }
+
+        var withoutHash = trimmedLine[1..].TrimStart();
+        var tokens = withoutHash.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length < 3
+            || !string.Equals(tokens[0], "pragma", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(tokens[1], "warning", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(tokens[2], "disable", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var disableIndex = withoutHash.IndexOf("disable", StringComparison.OrdinalIgnoreCase);
+        var remainder = withoutHash[(disableIndex + "disable".Length)..];
+
+        var lineCommentIndex = remainder.IndexOf("//", StringComparison.Ordinal);
+        if (lineCommentIndex >= 0)
+        {
+            remainder = remainder[..lineCommentIndex];
+        }
+
+        var blockCommentIndex = remainder.IndexOf("/*", StringComparison.Ordinal);
+        if (blockCommentIndex >= 0)
+        {
+            remainder = remainder[..blockCommentIndex];
+        }
+
+        targets = remainder.Trim();
+        return true;
+    }
+
+    private static bool ContainsSuppressMessageAttribute(string trimmedLine)
+    {
+        if (trimmedLine.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return trimmedLine.Contains("[SuppressMessage", StringComparison.Ordinal)
+            || trimmedLine.Contains("[System.Diagnostics.CodeAnalysis.SuppressMessage", StringComparison.Ordinal)
+            || (trimmedLine.Contains('[')
+                && trimmedLine.Contains("SuppressMessage", StringComparison.Ordinal)
+                && trimmedLine.Contains('('));
+    }
+
+    private static string? ReadEditorConfigSetting(string editorConfigPath, string sectionHeader, string key)
+    {
+        string? currentSection = null;
+        string? effectiveValue = null;
+
+        foreach (var rawLine in File.ReadAllLines(editorConfigPath))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith(';'))
+            {
+                continue;
+            }
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                currentSection = line;
+                continue;
+            }
+
+            if (!string.Equals(currentSection, sectionHeader, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var equalsIndex = line.IndexOf('=');
+            if (equalsIndex <= 0)
+            {
+                continue;
+            }
+
+            var settingKey = line[..equalsIndex].Trim();
+            if (string.Equals(settingKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                effectiveValue = line[(equalsIndex + 1)..].Trim();
+            }
+        }
+
+        return effectiveValue;
+    }
 }

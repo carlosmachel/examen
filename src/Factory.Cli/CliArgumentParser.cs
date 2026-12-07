@@ -83,20 +83,16 @@ public sealed class ParsedCommand
         var allowedOptionSet = new HashSet<string>(allowedOptions, StringComparer.OrdinalIgnoreCase);
         var allowedFlagSet = new HashSet<string>(allowedFlags ?? [], StringComparer.OrdinalIgnoreCase);
 
-        foreach (var option in _options.Keys)
+        var unknownOption = _options.Keys.FirstOrDefault(option => !allowedOptionSet.Contains(option));
+        if (unknownOption is not null)
         {
-            if (!allowedOptionSet.Contains(option))
-            {
-                throw new CliUsageException($"Unknown option '--{option}' for command '{Name}'.");
-            }
+            throw new CliUsageException($"Unknown option '--{unknownOption}' for command '{Name}'.");
         }
 
-        foreach (var flag in _flags)
+        var unknownFlag = _flags.FirstOrDefault(flag => !allowedFlagSet.Contains(flag));
+        if (unknownFlag is not null)
         {
-            if (!allowedFlagSet.Contains(flag))
-            {
-                throw new CliUsageException($"Unknown flag '--{flag}' for command '{Name}'.");
-            }
+            throw new CliUsageException($"Unknown flag '--{unknownFlag}' for command '{Name}'.");
         }
     }
 }
@@ -115,17 +111,12 @@ public static class CliArgumentParser
     {
         ArgumentNullException.ThrowIfNull(args);
 
-        if (args.Length == 0)
+        if (args.Length == 0 || IsHelpCommand(args[0].Trim()))
         {
-            return new ParsedCommand("help", new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return CreateHelpCommand();
         }
 
         var first = args[0].Trim();
-        if (first is "-h" or "--help" or "help")
-        {
-            return new ParsedCommand("help", new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        }
-
         if (first.StartsWith('-'))
         {
             throw new CliUsageException($"Expected a subcommand first, got '{first}'. Run with '--help' for usage.");
@@ -135,71 +126,109 @@ public static class CliArgumentParser
         var options = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var flags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        for (var i = 1; i < args.Length; i++)
+        var index = 1;
+        while (index < args.Length)
         {
-            var token = args[i];
-            if (token is "-h" or "--help")
-            {
-                flags.Add("help");
-                continue;
-            }
-
-            if (!token.StartsWith("--", StringComparison.Ordinal) || token.Length <= 2)
-            {
-                throw new CliUsageException($"Unexpected argument '{token}' for command '{commandName}'. Use '--option value' syntax.");
-            }
-
-            var body = token[2..];
-            var equalsIndex = body.IndexOf('=');
-            if (equalsIndex >= 0)
-            {
-                var key = body[..equalsIndex].Trim();
-                var value = body[(equalsIndex + 1)..];
-                if (string.IsNullOrWhiteSpace(key))
-                {
-                    throw new CliUsageException($"Malformed option '{token}'.");
-                }
-
-                if (KnownBooleanFlags.Contains(key))
-                {
-                    if (bool.TryParse(value, out var boolVal))
-                    {
-                        if (boolVal)
-                        {
-                            flags.Add(key);
-                        }
-
-                        continue;
-                    }
-
-                    throw new CliUsageException($"Flag '--{key}' does not accept value '{value}'.");
-                }
-
-                AddOption(options, key, value);
-                continue;
-            }
-
-            if (KnownBooleanFlags.Contains(body))
-            {
-                flags.Add(body);
-                continue;
-            }
-
-            if (i + 1 >= args.Length)
-            {
-                throw new CliUsageException($"Option '--{body}' requires a value.");
-            }
-
-            var nextToken = args[++i];
-            if (nextToken.StartsWith("--", StringComparison.Ordinal))
-            {
-                throw new CliUsageException($"Option '--{body}' requires a value (got '{nextToken}').");
-            }
-
-            AddOption(options, body, nextToken);
+            index = ParseNextArgument(args, index, commandName, options, flags);
         }
 
         return new ParsedCommand(commandName, options, flags);
+    }
+
+    private static bool IsHelpCommand(string token) => token is "-h" or "--help" or "help";
+
+    private static ParsedCommand CreateHelpCommand() =>
+        new(
+            "help",
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+    private static int ParseNextArgument(
+        string[] args,
+        int index,
+        string commandName,
+        Dictionary<string, List<string>> options,
+        HashSet<string> flags)
+    {
+        var token = args[index];
+        if (token is "-h" or "--help")
+        {
+            flags.Add("help");
+            return index + 1;
+        }
+
+        if (!token.StartsWith("--", StringComparison.Ordinal) || token.Length <= 2)
+        {
+            throw new CliUsageException($"Unexpected argument '{token}' for command '{commandName}'. Use '--option value' syntax.");
+        }
+
+        var body = token[2..];
+        var equalsIndex = body.IndexOf('=');
+        if (equalsIndex >= 0)
+        {
+            ParseInlineOption(token, body, equalsIndex, options, flags);
+            return index + 1;
+        }
+
+        if (KnownBooleanFlags.Contains(body))
+        {
+            flags.Add(body);
+            return index + 1;
+        }
+
+        ParseSeparateOptionValue(args, index, body, options);
+        return index + 2;
+    }
+
+    private static void ParseInlineOption(
+        string token,
+        string body,
+        int equalsIndex,
+        Dictionary<string, List<string>> options,
+        HashSet<string> flags)
+    {
+        var key = body[..equalsIndex].Trim();
+        var value = body[(equalsIndex + 1)..];
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            throw new CliUsageException($"Malformed option '{token}'.");
+        }
+
+        if (!KnownBooleanFlags.Contains(key))
+        {
+            AddOption(options, key, value);
+            return;
+        }
+
+        if (!bool.TryParse(value, out var boolVal))
+        {
+            throw new CliUsageException($"Flag '--{key}' does not accept value '{value}'.");
+        }
+
+        if (boolVal)
+        {
+            flags.Add(key);
+        }
+    }
+
+    private static void ParseSeparateOptionValue(
+        string[] args,
+        int optionIndex,
+        string optionKey,
+        Dictionary<string, List<string>> options)
+    {
+        if (optionIndex + 1 >= args.Length)
+        {
+            throw new CliUsageException($"Option '--{optionKey}' requires a value.");
+        }
+
+        var nextToken = args[optionIndex + 1];
+        if (nextToken.StartsWith("--", StringComparison.Ordinal))
+        {
+            throw new CliUsageException($"Option '--{optionKey}' requires a value (got '{nextToken}').");
+        }
+
+        AddOption(options, optionKey, nextToken);
     }
 
     private static void AddOption(Dictionary<string, List<string>> options, string key, string value)

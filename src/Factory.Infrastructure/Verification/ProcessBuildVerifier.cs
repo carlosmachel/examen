@@ -5,7 +5,7 @@ namespace Factory.Infrastructure.Verification;
 
 public sealed class ProcessBuildVerifier : IBuildVerifier
 {
-    private readonly IReadOnlyDictionary<string, IStackVerificationAdapter> _adapters;
+    private readonly Dictionary<string, IStackVerificationAdapter> _adapters;
     private readonly VerificationTarget? _defaultTarget;
 
     public ProcessBuildVerifier(
@@ -50,12 +50,7 @@ public sealed class ProcessBuildVerifier : IBuildVerifier
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
 
-        IReadOnlyList<VerificationTarget> targets = context.VerificationTargets.Count > 0
-            ? context.VerificationTargets
-            : _defaultTarget is not null
-                ? [_defaultTarget]
-                : [];
-
+        var targets = ResolveTargets(context);
         if (targets.Count == 0)
         {
             return VerificationResult.Failure(
@@ -67,25 +62,10 @@ public sealed class ProcessBuildVerifier : IBuildVerifier
 
         foreach (var target in targets)
         {
-            if (string.IsNullOrWhiteSpace(target.Stack)
-                || !_adapters.TryGetValue(target.Stack.Trim(), out var adapter))
+            var failure = await VerifySingleTargetAsync(context.Id, target, allSteps, cancellationToken).ConfigureAwait(false);
+            if (failure is not null)
             {
-                return VerificationResult.Failure(
-                    $"No verification adapter registered for stack '{target.Stack}' (target '{target.DisplayLabel}').",
-                    allSteps.Count > 0 ? allSteps : null);
-            }
-
-            var targetResult = await adapter.VerifyTargetAsync(context.Id, target, cancellationToken).ConfigureAwait(false);
-            if (targetResult.Steps is { Count: > 0 })
-            {
-                allSteps.AddRange(targetResult.Steps);
-            }
-
-            if (!targetResult.Passed)
-            {
-                var failureReason = targetResult.FailureReason
-                    ?? $"Verification failed for target '{target.DisplayLabel}'.";
-                return VerificationResult.Failure(failureReason, allSteps.Count > 0 ? allSteps : null);
+                return failure;
             }
 
             verifiedTargets.Add(target.DisplayLabel);
@@ -102,5 +82,45 @@ public sealed class ProcessBuildVerifier : IBuildVerifier
             VerifiedTargets: verifiedTargets);
 
         return VerificationResult.Success(evidence, allSteps);
+    }
+
+    private IReadOnlyList<VerificationTarget> ResolveTargets(WorkItemContext context)
+    {
+        if (context.VerificationTargets.Count > 0)
+        {
+            return context.VerificationTargets;
+        }
+
+        return _defaultTarget is not null ? [_defaultTarget] : [];
+    }
+
+    private async Task<VerificationResult?> VerifySingleTargetAsync(
+        string workItemId,
+        VerificationTarget target,
+        List<VerificationStepResult> allSteps,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(target.Stack)
+            || !_adapters.TryGetValue(target.Stack.Trim(), out var adapter))
+        {
+            return VerificationResult.Failure(
+                $"No verification adapter registered for stack '{target.Stack}' (target '{target.DisplayLabel}').",
+                allSteps.Count > 0 ? allSteps : null);
+        }
+
+        var targetResult = await adapter.VerifyTargetAsync(workItemId, target, cancellationToken).ConfigureAwait(false);
+        if (targetResult.Steps is { Count: > 0 })
+        {
+            allSteps.AddRange(targetResult.Steps);
+        }
+
+        if (targetResult.Passed)
+        {
+            return null;
+        }
+
+        var failureReason = targetResult.FailureReason
+            ?? $"Verification failed for target '{target.DisplayLabel}'.";
+        return VerificationResult.Failure(failureReason, allSteps.Count > 0 ? allSteps : null);
     }
 }

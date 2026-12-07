@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
 using Factory.Infrastructure.Persistence;
@@ -175,7 +176,7 @@ public sealed class ProcessBuildVerifierTests : IDisposable
         if (!OperatingSystem.IsWindows())
         {
             Assert.True(File.Exists(childPidFile), "Expected parent process to record child PID before timeout.");
-            var childPid = int.Parse(await File.ReadAllTextAsync(childPidFile));
+            var childPid = int.Parse(await File.ReadAllTextAsync(childPidFile), CultureInfo.InvariantCulture);
             var childTerminated = await WaitForProcessExitAsync(childPid, TimeSpan.FromSeconds(3));
             Assert.True(childTerminated, $"Expected child process {childPid} to be killed by entireProcessTree.");
         }
@@ -199,13 +200,13 @@ public sealed class ProcessBuildVerifierTests : IDisposable
         var markerAppeared = await WaitForFileWithContentAsync(childPidFile, TimeSpan.FromSeconds(5));
         Assert.True(markerAppeared, "Expected child process PID marker file to be written before cancelling.");
 
-        cts.Cancel();
+        await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runTask);
 
         if (!OperatingSystem.IsWindows())
         {
-            var childPid = int.Parse(await File.ReadAllTextAsync(childPidFile));
+            var childPid = int.Parse(await File.ReadAllTextAsync(childPidFile), CultureInfo.InvariantCulture);
             var childTerminated = await WaitForProcessExitAsync(childPid, TimeSpan.FromSeconds(3));
             Assert.True(childTerminated, $"Expected child process {childPid} to be killed on cancellation.");
         }
@@ -360,7 +361,7 @@ public sealed class ProcessBuildVerifierTests : IDisposable
         return new VerificationStep(
             name,
             "/bin/sh",
-            ["-c", script, "sh", childPidFile, sleepSeconds.ToString()]);
+            ["-c", script, "sh", childPidFile, sleepSeconds.ToString(CultureInfo.InvariantCulture)]);
     }
 
     private static VerificationStep CreateNoisyOutputStep(string name, int lineCount)

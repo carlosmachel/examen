@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
@@ -161,17 +162,17 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
     {
         var context = request.Context;
         var builder = new StringBuilder();
-        builder.AppendLine($"Work Item: {context.Id} - {context.Title}");
-        builder.AppendLine($"Attempt: {request.AttemptNumber}/{context.MaxAttempts}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Work Item: {context.Id} - {context.Title}");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"Attempt: {request.AttemptNumber}/{context.MaxAttempts}");
 
         if (!string.IsNullOrWhiteSpace(context.SpecPath))
         {
-            builder.AppendLine($"Spec: {context.SpecPath}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"Spec: {context.SpecPath}");
         }
 
         if (!string.IsNullOrWhiteSpace(context.AdrPath))
         {
-            builder.AppendLine($"ADR: {context.AdrPath}");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"ADR: {context.AdrPath}");
         }
 
         if (context.VerificationTargets.Count > 0)
@@ -179,7 +180,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
             builder.AppendLine("Verification Targets:");
             foreach (var target in context.VerificationTargets)
             {
-                builder.AppendLine($"- {target.DisplayLabel} (stack={target.Stack}, dir={target.WorkingDirectory})");
+                builder.AppendLine(CultureInfo.InvariantCulture, $"- {target.DisplayLabel} (stack={target.Stack}, dir={target.WorkingDirectory})");
             }
         }
 
@@ -187,7 +188,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         if (specContent is not null)
         {
             builder.AppendLine();
-            builder.AppendLine($"=== SPEC ({context.SpecPath}) ===");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"=== SPEC ({context.SpecPath}) ===");
             builder.AppendLine(specContent);
         }
 
@@ -195,7 +196,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         if (adrContent is not null)
         {
             builder.AppendLine();
-            builder.AppendLine($"=== ADR ({context.AdrPath}) ===");
+            builder.AppendLine(CultureInfo.InvariantCulture, $"=== ADR ({context.AdrPath}) ===");
             builder.AppendLine(adrContent);
         }
 
@@ -254,7 +255,7 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
 
             if (truncated)
             {
-                buffer.Append($"[TRUNCATED: Document exceeded {_options.MaxReadBytes} bytes; use read_file with startLine/endLine for remaining sections.]");
+                buffer.Append(CultureInfo.InvariantCulture, $"[TRUNCATED: Document exceeded {_options.MaxReadBytes} bytes; use read_file with startLine/endLine for remaining sections.]");
             }
 
             return buffer.ToString().TrimEnd('\r', '\n');
