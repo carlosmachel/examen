@@ -84,7 +84,7 @@ public sealed class FactoryCliGrillTests : IDisposable
             app, null, "approve-spec", "--state-dir", _stateDir, "--id", "WI-R2M-01", "--actor", "carlos")).ExitCode);
 
         var (runCode, runOut, runErr) = await InvokeAsync(
-            app, null, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-R2M-01", "--stub");
+            app, null, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-R2M-01", "--stub", "--no-worktree");
         Assert.Equal(CliExitCodes.Success, runCode);
         Assert.Equal(string.Empty, runErr);
         Assert.Contains("State:    AwaitingAcceptance", runOut);

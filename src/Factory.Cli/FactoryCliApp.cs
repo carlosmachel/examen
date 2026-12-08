@@ -98,6 +98,11 @@ public sealed class FactoryCliApp
             await stderr.WriteLineAsync($"[CONFIGURATION ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.ConfigurationError;
         }
+        catch (WorkspaceIsolationException ex)
+        {
+            await stderr.WriteLineAsync($"[WORKSPACE ISOLATION ERROR] {ex.Message}").ConfigureAwait(false);
+            return CliExitCodes.DomainStateError;
+        }
         catch (Exception ex) when (ex is InvalidStateTransitionException
             or KeyNotFoundException
             or ArgumentException
@@ -131,6 +136,7 @@ public sealed class FactoryCliApp
             "approve-spec" => WorkItemLifecycleCommandHandler.ExecuteApproveSpecAsync(command, context, cancellationToken),
             "run" => RunCommandHandler.ExecuteRunAsync(command, context, cancellationToken),
             "status" => WorkItemLifecycleCommandHandler.ExecuteStatusAsync(command, context, cancellationToken),
+            "diff" => WorkItemLifecycleCommandHandler.ExecuteDiffAsync(command, context, cancellationToken),
             "accept" => WorkItemLifecycleCommandHandler.ExecuteAcceptAsync(command, context, cancellationToken),
             "request-changes" => WorkItemLifecycleCommandHandler.ExecuteRequestChangesAsync(command, context, cancellationToken),
             "resume" => WorkItemLifecycleCommandHandler.ExecuteResumeAsync(command, context, cancellationToken),

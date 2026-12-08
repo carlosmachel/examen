@@ -12,4 +12,5 @@ public sealed record WorkItemSnapshot(
     string? LastFailureReason,
     AcceptanceEvidence? Evidence,
     IReadOnlyList<StateTransition> TransitionHistory,
-    IReadOnlyList<VerificationTarget>? VerificationTargets = null);
+    IReadOnlyList<VerificationTarget>? VerificationTargets = null,
+    WorkspaceIsolationInfo? WorkspaceIsolation = null);

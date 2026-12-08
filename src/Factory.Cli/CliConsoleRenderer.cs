@@ -170,6 +170,7 @@ internal sealed class CliConsoleRenderer
         table.AddRow("[grey]Mode[/]", useStub ? "stub" : "native-llm");
         table.AddRow("[grey]State[/]", $"[bold {stateColor}]{result.State}[/]");
         table.AddRow("[grey]Attempts[/]", $"{result.AttemptCount}/{result.MaxAttempts}");
+        AddAnsiIsolationRows(table, result.WorkspaceIsolation);
 
         if (result.Evidence is not null)
         {
@@ -197,6 +198,7 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  State:    {result.State}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  Attempts: {result.AttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
+        await WritePlainIsolationAsync(result.WorkspaceIsolation, indent: "  ").ConfigureAwait(false);
 
         if (result.Evidence is not null)
         {
@@ -217,6 +219,7 @@ internal sealed class CliConsoleRenderer
         table.AddRow("[grey]SpecPath[/]", Markup.Escape(item.SpecPath ?? "(none)"));
         table.AddRow("[grey]AdrPath[/]", Markup.Escape(item.AdrPath ?? "(none)"));
         table.AddRow("[grey]Targets[/]", Markup.Escape(targetsSummary));
+        AddAnsiIsolationRows(table, item.WorkspaceIsolation);
 
         if (!string.IsNullOrWhiteSpace(item.LastFailureReason))
         {
@@ -246,6 +249,7 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync($"SpecPath: {item.SpecPath ?? "(none)"}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"AdrPath:  {item.AdrPath ?? "(none)"}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"Targets:  {targetsSummary}").ConfigureAwait(false);
+        await WritePlainIsolationAsync(item.WorkspaceIsolation, indent: string.Empty).ConfigureAwait(false);
 
         if (!string.IsNullOrWhiteSpace(item.LastFailureReason))
         {
@@ -264,6 +268,44 @@ internal sealed class CliConsoleRenderer
         table.AddColumn("Key");
         table.AddColumn("Value");
         return table;
+    }
+
+    private static void AddAnsiIsolationRows(Table table, WorkspaceIsolationInfo? isolation)
+    {
+        if (isolation is null)
+        {
+            return;
+        }
+
+        var status = isolation.IsActive ? "active" : "finalized";
+        var summary = string.IsNullOrWhiteSpace(isolation.AcceptedCommitSha)
+            ? $"{isolation.BranchName} ({status})"
+            : $"{isolation.BranchName} ({status}, commit={isolation.AcceptedCommitSha})";
+        table.AddRow("[grey]Worktree[/]", Markup.Escape(summary));
+
+        if (isolation.IsActive)
+        {
+            table.AddRow("[grey]WorktreePath[/]", Markup.Escape(isolation.WorktreePath));
+        }
+    }
+
+    private async Task WritePlainIsolationAsync(WorkspaceIsolationInfo? isolation, string indent)
+    {
+        if (isolation is null)
+        {
+            return;
+        }
+
+        var status = isolation.IsActive ? "active" : "finalized";
+        var commitPart = string.IsNullOrWhiteSpace(isolation.AcceptedCommitSha)
+            ? string.Empty
+            : $", commit={isolation.AcceptedCommitSha}";
+        await _stdout.WriteLineAsync($"{indent}Worktree: {isolation.BranchName} ({status}{commitPart})").ConfigureAwait(false);
+
+        if (isolation.IsActive)
+        {
+            await _stdout.WriteLineAsync($"{indent}WorktreePath: {isolation.WorktreePath}").ConfigureAwait(false);
+        }
     }
 
     private static void AddAnsiRunEvidenceRows(Table table, AcceptanceEvidence evidence)

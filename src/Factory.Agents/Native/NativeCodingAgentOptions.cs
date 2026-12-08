@@ -1,3 +1,5 @@
+using Factory.Core.Domain;
+
 namespace Factory.Agents.Native;
 
 public sealed record NativeCodingAgentOptions
@@ -97,4 +99,6 @@ public sealed record NativeCodingAgentOptions
             ? DefaultSystemInstructions
             : value.Trim();
     }
+
+    public ProtectedPathPolicy? ProtectedPaths { get; init; }
 }

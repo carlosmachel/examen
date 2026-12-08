@@ -449,6 +449,12 @@ public sealed class WorkspaceAciToolkit
             return error!;
         }
 
+        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
+        if (TryRejectProtectedPath(normalizedRelative, out var protectedError))
+        {
+            return protectedError!;
+        }
+
         var contentBytes = Encoding.UTF8.GetByteCount(content);
         if (contentBytes > _options.MaxWriteBytes)
         {
@@ -475,7 +481,6 @@ public sealed class WorkspaceAciToolkit
             return $"ERROR [IO_ERROR]: Could not write '{relativePath}': {ex.Message}";
         }
 
-        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
         RecordModifiedFile(normalizedRelative);
         return $"OK: Wrote {contentBytes} bytes to '{normalizedRelative}'.";
     }
@@ -505,27 +510,20 @@ public sealed class WorkspaceAciToolkit
             return error!;
         }
 
+        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
+        if (TryRejectProtectedPath(normalizedRelative, out var protectedError))
+        {
+            return protectedError!;
+        }
+
         if (!File.Exists(fullPath))
         {
             return $"ERROR [NOT_FOUND]: File '{relativePath}' does not exist.";
         }
 
-        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
-
-        string existingContent;
-        try
+        if (!TryReadEditableFile(fullPath, normalizedRelative, out var existingContent, out var readError))
         {
-            var fileInfo = new FileInfo(fullPath);
-            if (fileInfo.Length > _options.MaxWriteBytes)
-            {
-                return $"ERROR [SIZE_LIMIT_EXCEEDED]: File '{normalizedRelative}' ({fileInfo.Length} bytes) exceeds maximum editable size ({_options.MaxWriteBytes} bytes).";
-            }
-
-            existingContent = File.ReadAllText(fullPath, Encoding.UTF8);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return $"ERROR [IO_ERROR]: Could not read '{normalizedRelative}': {ex.Message}";
+            return readError!;
         }
 
         var matchOffsets = FindAllExactOccurrences(existingContent, oldText);
@@ -552,13 +550,9 @@ public sealed class WorkspaceAciToolkit
             return $"ERROR [SIZE_LIMIT_EXCEEDED]: Resulting file size ({updatedBytes} bytes) exceeds maximum allowed write limit ({_options.MaxWriteBytes} bytes).";
         }
 
-        try
+        if (!TryWriteUtf8File(fullPath, updatedContent, normalizedRelative, out var writeError))
         {
-            File.WriteAllText(fullPath, updatedContent, Utf8NoBom);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return $"ERROR [IO_ERROR]: Could not write '{normalizedRelative}': {ex.Message}";
+            return writeError!;
         }
 
         RecordModifiedFile(normalizedRelative);
@@ -577,6 +571,12 @@ public sealed class WorkspaceAciToolkit
             return error!;
         }
 
+        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
+        if (TryRejectProtectedPath(normalizedRelative, out var protectedError))
+        {
+            return protectedError!;
+        }
+
         if (Directory.Exists(fullPath))
         {
             return $"ERROR [IS_DIRECTORY]: '{relativePath}' is a directory. 'delete_file' can only delete individual files.";
@@ -587,7 +587,6 @@ public sealed class WorkspaceAciToolkit
             return $"ERROR [NOT_FOUND]: File '{relativePath}' does not exist.";
         }
 
-        var normalizedRelative = ToWorkspaceRelativePath(fullPath);
         try
         {
             File.Delete(fullPath);
@@ -599,6 +598,57 @@ public sealed class WorkspaceAciToolkit
 
         RecordModifiedFile(normalizedRelative);
         return $"OK: Deleted '{normalizedRelative}'.";
+    }
+
+    private bool TryRejectProtectedPath(string normalizedRelativePath, out string? error)
+    {
+        if (_options.ProtectedPaths?.IsProtected(normalizedRelativePath) == true)
+        {
+            error = $"ERROR [PROTECTED_PATH]: Modifying or deleting '{normalizedRelativePath}' is blocked by the factory protected-paths policy. Read-only inspection via read_file is allowed.";
+            return true;
+        }
+
+        error = null;
+        return false;
+    }
+
+    private bool TryReadEditableFile(string fullPath, string normalizedRelative, out string content, out string? error)
+    {
+        content = string.Empty;
+        error = null;
+
+        try
+        {
+            var fileInfo = new FileInfo(fullPath);
+            if (fileInfo.Length > _options.MaxWriteBytes)
+            {
+                error = $"ERROR [SIZE_LIMIT_EXCEEDED]: File '{normalizedRelative}' ({fileInfo.Length} bytes) exceeds maximum editable size ({_options.MaxWriteBytes} bytes).";
+                return false;
+            }
+
+            content = File.ReadAllText(fullPath, Encoding.UTF8);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"ERROR [IO_ERROR]: Could not read '{normalizedRelative}': {ex.Message}";
+            return false;
+        }
+    }
+
+    private static bool TryWriteUtf8File(string fullPath, string content, string normalizedRelative, out string? error)
+    {
+        error = null;
+        try
+        {
+            File.WriteAllText(fullPath, content, Utf8NoBom);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"ERROR [IO_ERROR]: Could not write '{normalizedRelative}': {ex.Message}";
+            return false;
+        }
     }
 
     private bool TryResolveSafeFilePath(string? relativePath, out string fullPath, out string? error)

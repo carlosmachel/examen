@@ -19,6 +19,7 @@ public sealed class WorkItemContext
         IsSpecApproved = snapshot.IsSpecApproved;
         LastFailureReason = snapshot.LastFailureReason;
         Evidence = snapshot.Evidence;
+        WorkspaceIsolation = snapshot.WorkspaceIsolation;
         _transitionHistory = snapshot.TransitionHistory is null ? [] : [.. snapshot.TransitionHistory];
         _verificationTargets = snapshot.VerificationTargets is null ? [] : [.. snapshot.VerificationTargets];
     }
@@ -33,6 +34,7 @@ public sealed class WorkItemContext
     public bool IsSpecApproved { get; private set; }
     public string? LastFailureReason { get; private set; }
     public AcceptanceEvidence? Evidence { get; private set; }
+    public WorkspaceIsolationInfo? WorkspaceIsolation { get; private set; }
     public IReadOnlyList<StateTransition> TransitionHistory => _transitionHistory.AsReadOnly();
     public IReadOnlyList<VerificationTarget> VerificationTargets => _verificationTargets.AsReadOnly();
 
@@ -137,7 +139,42 @@ public sealed class WorkItemContext
         LastFailureReason,
         Evidence,
         [.. _transitionHistory],
-        _verificationTargets.Count > 0 ? [.. _verificationTargets] : null);
+        _verificationTargets.Count > 0 ? [.. _verificationTargets] : null,
+        WorkspaceIsolation);
+
+    public void AttachWorkspaceIsolation(WorkspaceIsolationInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        EnsureNonEmpty(info.SourceRepositoryRoot, nameof(info));
+        EnsureNonEmpty(info.WorktreePath, nameof(info));
+        EnsureNonEmpty(info.BranchName, nameof(info));
+        EnsureNonEmpty(info.BaseCommitSha, nameof(info));
+
+        WorkspaceIsolation = info;
+    }
+
+    public void MarkWorkspaceIsolationFinalized(string? acceptedCommitSha)
+    {
+        if (WorkspaceIsolation is null)
+        {
+            throw new InvalidOperationException("Cannot finalize workspace isolation when no isolation metadata is attached.");
+        }
+
+        var normalizedSha = string.IsNullOrWhiteSpace(acceptedCommitSha)
+            ? WorkspaceIsolation.AcceptedCommitSha
+            : acceptedCommitSha.Trim();
+
+        WorkspaceIsolation = WorkspaceIsolation with
+        {
+            IsActive = false,
+            AcceptedCommitSha = normalizedSha
+        };
+    }
+
+    public void ClearWorkspaceIsolation()
+    {
+        WorkspaceIsolation = null;
+    }
 
     public void SubmitForSpecApproval(
         string specPath,

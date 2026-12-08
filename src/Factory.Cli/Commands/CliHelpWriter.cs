@@ -13,9 +13,10 @@ internal static class CliHelpWriter
         stdout.WriteLine("  revise-spec     --workspace <dir> --state-dir <dir> --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
         stdout.WriteLine("  init            --workspace <dir> --state-dir <dir> --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
         stdout.WriteLine("  approve-spec    --state-dir <dir> --id <id> [--actor <name>]");
-        stdout.WriteLine("  run             --workspace <dir> --state-dir <dir> --id <id> [--stub] [--skip-review] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
+        stdout.WriteLine("  run             --workspace <dir> --state-dir <dir> --id <id> [--stub] [--skip-review] [--no-worktree] [--protect-path <pattern>]... [--allow-protected-paths] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
         stdout.WriteLine("  status          --state-dir <dir> --id <id>");
-        stdout.WriteLine("  accept          --state-dir <dir> --id <id> [--actor <name>]");
+        stdout.WriteLine("  diff            --state-dir <dir> --id <id> [--stat]");
+        stdout.WriteLine("  accept          --state-dir <dir> --id <id> [--merge] [--actor <name>]");
         stdout.WriteLine("  request-changes --state-dir <dir> --id <id> --feedback <msg> [--actor <name>]");
         stdout.WriteLine("  resume          --state-dir <dir> --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
         stdout.WriteLine("  reject          --state-dir <dir> --id <id> --reason <msg> [--actor <name>]");

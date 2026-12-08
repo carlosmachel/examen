@@ -349,7 +349,8 @@ public sealed class LlmProviderRegistryTests : IDisposable
             "run",
             "--workspace", _workspaceRoot,
             "--state-dir", _stateDir,
-            "--id", "WI-ROUTE-01");
+            "--id", "WI-ROUTE-01",
+            "--no-worktree");
 
         Assert.Equal(CliExitCodes.Success, runCode);
         Assert.Equal(3, captured.Count);

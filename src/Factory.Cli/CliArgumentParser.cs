@@ -103,6 +103,10 @@ public static class CliArgumentParser
     {
         "stub",
         "skip-review",
+        "no-worktree",
+        "allow-protected-paths",
+        "stat",
+        "merge",
         "return-to-spec",
         "force",
         "help"

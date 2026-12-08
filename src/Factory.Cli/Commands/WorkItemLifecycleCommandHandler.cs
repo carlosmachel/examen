@@ -1,4 +1,5 @@
 using Factory.Core.Domain;
+using Factory.Infrastructure.Git;
 using Factory.Infrastructure.Persistence;
 using Factory.Infrastructure.Security;
 
@@ -88,24 +89,60 @@ internal static class WorkItemLifecycleCommandHandler
         return CliExitCodes.Success;
     }
 
+    public static async Task<int> ExecuteDiffAsync(
+        ParsedCommand command,
+        CliCommandContext context,
+        CancellationToken cancellationToken)
+    {
+        command.EnsureOnlyAllowed(["state-dir", "id"], ["stat"]);
+
+        var stateDir = command.GetRequiredOption("state-dir");
+        var id = command.GetRequiredOption("id");
+        var statOnly = command.HasFlag("stat");
+
+        var store = CliCommandSupport.CreateStateOnlyStore(stateDir);
+        var item = await CliCommandSupport.LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
+
+        if (item.WorkspaceIsolation is null)
+        {
+            throw new WorkspaceIsolationException(
+                $"Work item '{item.Id}' has no isolated Git worktree or branch to diff (was it run with '--no-worktree'?).");
+        }
+
+        var isolationManager = new GitWorktreeManager();
+        var diffOutput = await isolationManager
+            .GetDiffAsync(item.WorkspaceIsolation, statOnly, cancellationToken)
+            .ConfigureAwait(false);
+
+        await context.Stdout.WriteLineAsync(diffOutput).ConfigureAwait(false);
+        return CliExitCodes.Success;
+    }
+
     public static async Task<int> ExecuteAcceptAsync(
         ParsedCommand command,
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "actor"]);
+        command.EnsureOnlyAllowed(["state-dir", "id", "actor"], ["merge"]);
 
         var stateDir = command.GetRequiredOption("state-dir");
         var id = command.GetRequiredOption("id");
         var actor = command.GetOptionalOption("actor") ?? "human";
+        var mergeBranch = command.HasFlag("merge");
 
         var store = CliCommandSupport.CreateStateOnlyStore(stateDir);
         var item = await CliCommandSupport.LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
+        var (finalizedIsolation, mergedIntoSource) = await FinalizeAcceptedIsolationIfActiveAsync(
+            item,
+            mergeBranch,
+            cancellationToken).ConfigureAwait(false);
+
         item.Accept(actor);
         await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
-        await context.Stdout.WriteLineAsync($"Accepted work item '{item.Id}'. Final state: '{item.State}'.").ConfigureAwait(false);
+        await WriteAcceptSummaryAsync(context.Stdout, item, finalizedIsolation, mergedIntoSource)
+            .ConfigureAwait(false);
         return CliExitCodes.Success;
     }
 
@@ -169,10 +206,96 @@ internal static class WorkItemLifecycleCommandHandler
         var store = CliCommandSupport.CreateStateOnlyStore(stateDir);
         var item = await CliCommandSupport.LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
+        string? rolledBackBranch = null;
+        if (IsRejectableState(item.State)
+            && !string.IsNullOrWhiteSpace(reason)
+            && item.WorkspaceIsolation is { IsActive: true } activeIsolation)
+        {
+            var isolationManager = new GitWorktreeManager();
+            await isolationManager.RollbackRejectedAsync(
+                activeIsolation,
+                CollectSpecAndAdrPaths(item),
+                cancellationToken).ConfigureAwait(false);
+            rolledBackBranch = activeIsolation.BranchName;
+            item.ClearWorkspaceIsolation();
+        }
+
         item.Reject(reason, actor);
         await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
         await context.Stdout.WriteLineAsync($"Rejected work item '{item.Id}'. Final state: '{item.State}'.").ConfigureAwait(false);
+        if (rolledBackBranch is not null)
+        {
+            await context.Stdout.WriteLineAsync(
+                $"  Rolled back isolated worktree and deleted branch '{rolledBackBranch}'.")
+                .ConfigureAwait(false);
+        }
+
         return CliExitCodes.Success;
     }
+
+    private static async Task<(WorkspaceIsolationInfo? FinalizedIsolation, bool MergedIntoSource)> FinalizeAcceptedIsolationIfActiveAsync(
+        WorkItemContext item,
+        bool mergeBranch,
+        CancellationToken cancellationToken)
+    {
+        if (item.State != WorkItemState.AwaitingAcceptance
+            || item.Evidence is not { IsSufficientForAcceptance: true }
+            || item.WorkspaceIsolation is not { IsActive: true } activeIsolation)
+        {
+            return (null, false);
+        }
+
+        var isolationManager = new GitWorktreeManager();
+        var finalizedIsolation = await isolationManager.FinalizeAcceptedAsync(
+            activeIsolation,
+            $"factory({item.Id}): {item.Title}",
+            CollectSpecAndAdrPaths(item),
+            cancellationToken).ConfigureAwait(false);
+
+        var mergedIntoSource = false;
+        if (mergeBranch)
+        {
+            await isolationManager.MergeAcceptedBranchAsync(finalizedIsolation, cancellationToken)
+                .ConfigureAwait(false);
+            mergedIntoSource = true;
+        }
+
+        item.MarkWorkspaceIsolationFinalized(finalizedIsolation.AcceptedCommitSha);
+        return (finalizedIsolation, mergedIntoSource);
+    }
+
+    private static async Task WriteAcceptSummaryAsync(
+        TextWriter stdout,
+        WorkItemContext item,
+        WorkspaceIsolationInfo? finalizedIsolation,
+        bool mergedIntoSource)
+    {
+        await stdout.WriteLineAsync($"Accepted work item '{item.Id}'. Final state: '{item.State}'.").ConfigureAwait(false);
+        if (finalizedIsolation is null)
+        {
+            return;
+        }
+
+        await stdout.WriteLineAsync(
+            $"  Preserved Branch: {finalizedIsolation.BranchName} (Commit: {finalizedIsolation.AcceptedCommitSha ?? "(none)"})")
+            .ConfigureAwait(false);
+
+        var deliveryLine = mergedIntoSource
+            ? $"  Merged into current branch in: {finalizedIsolation.SourceRepositoryRoot}"
+            : $"  Next step:        git -C \"{finalizedIsolation.SourceRepositoryRoot}\" merge {finalizedIsolation.BranchName}";
+
+        await stdout.WriteLineAsync(deliveryLine).ConfigureAwait(false);
+    }
+
+    private static string[] CollectSpecAndAdrPaths(WorkItemContext item) =>
+        new[] { item.SpecPath, item.AdrPath }
+            .Where(static path => !string.IsNullOrWhiteSpace(path))
+            .Select(static path => path!)
+            .ToArray();
+
+    private static bool IsRejectableState(WorkItemState state) =>
+        state is WorkItemState.AwaitingSpecApproval
+            or WorkItemState.EscalatedToHuman
+            or WorkItemState.AwaitingAcceptance;
 }

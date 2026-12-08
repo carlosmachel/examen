@@ -84,6 +84,7 @@ public sealed class FactoryCliTests : IDisposable
         Assert.Equal(Path.GetFullPath(siblingState), resolved.StateRoot);
         Assert.Equal(Path.Combine(resolved.StateRoot, "work-items"), resolved.WorkItemsDirectory);
         Assert.Equal(Path.Combine(resolved.StateRoot, "logs"), resolved.LogsDirectory);
+        Assert.Equal(Path.Combine(resolved.StateRoot, "worktrees"), resolved.WorktreesDirectory);
     }
 
     [Fact]
@@ -120,14 +121,15 @@ public sealed class FactoryCliTests : IDisposable
         Assert.Equal(string.Empty, approveErr);
         Assert.Contains("Implementing", approveOut);
 
-        // run --stub (real dotnet build + dotnet test via ProcessBuildVerifier)
+        // run --stub --no-worktree (real dotnet build + dotnet test via ProcessBuildVerifier on non-git workspace)
         var (runCode, runOut, runErr) = await InvokeAsync(
             app,
             "run",
             "--workspace", _workspaceRoot,
             "--state-dir", _stateDir,
             "--id", "WI-CLI-01",
-            "--stub");
+            "--stub",
+            "--no-worktree");
 
         Assert.Equal(CliExitCodes.Success, runCode);
         Assert.Equal(string.Empty, runErr);
@@ -228,7 +230,7 @@ public sealed class FactoryCliTests : IDisposable
 
         var (runCode, runOut, runErr) = await InvokeAsync(
             app,
-            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-CLI-LLM");
+            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-CLI-LLM", "--no-worktree");
 
         Assert.Equal(CliExitCodes.Success, runCode);
         Assert.Equal(string.Empty, runErr);
@@ -262,7 +264,7 @@ public sealed class FactoryCliTests : IDisposable
 
         var (runCode, _, runErr) = await InvokeAsync(
             app,
-            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-NO-ENV");
+            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-NO-ENV", "--no-worktree");
 
         Assert.Equal(CliExitCodes.ConfigurationError, runCode);
         Assert.Contains(AzureOpenAiOptions.EndpointEnvVar, runErr);
@@ -398,7 +400,7 @@ public sealed class FactoryCliTests : IDisposable
             app, "approve-spec", "--state-dir", _stateDir, "--id", id)).ExitCode);
 
         var (runCode, _, runErr) = await InvokeAsync(
-            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", id);
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", id, "--no-worktree");
 
         Assert.Equal(CliExitCodes.ConfigurationError, runCode);
         Assert.Contains("base URL", runErr, StringComparison.OrdinalIgnoreCase);
@@ -470,7 +472,7 @@ public sealed class FactoryCliTests : IDisposable
             app, "approve-spec", "--state-dir", _stateDir, "--id", "WI-BAD-MODE")).ExitCode);
 
         var (runCode, _, runErr) = await InvokeAsync(
-            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-BAD-MODE");
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-BAD-MODE", "--no-worktree");
         Assert.Equal(CliExitCodes.ConfigurationError, runCode);
         Assert.Contains(AzureOpenAiOptions.ApiModeEnvVar, runErr);
     }
@@ -531,6 +533,12 @@ public sealed class FactoryCliTests : IDisposable
             VerifiedTargets: ["app[core]"]);
 
         item.RecordVerificationSuccess(evidence);
+        item.AttachWorkspaceIsolation(new WorkspaceIsolationInfo(
+            SourceRepositoryRoot: "/tmp/repo",
+            WorktreePath: "/tmp/state/worktrees/wi-ansi-01",
+            BranchName: "factory/wi-ansi-01[test]",
+            BaseCommitSha: "abc1234",
+            IsActive: true));
 
         await renderer.WriteRunSummaryAsync(item, useStub: false);
         await renderer.WriteStatusAsync(item);
@@ -542,13 +550,14 @@ public sealed class FactoryCliTests : IDisposable
             "Consolidated [Spec] and [ADR] cleanly.",
             "/tmp/repo/docs/specs/[wi].md",
             "/tmp/repo/docs/adr/[wi].md",
-            new ControlDataPlanePaths("/tmp/repo", "/tmp/state", "/tmp/state/work-items", "/tmp/state/logs"),
+            new ControlDataPlanePaths("/tmp/repo", "/tmp/state", "/tmp/state/work-items", "/tmp/state/logs", "/tmp/state/worktrees"),
             "Run approve-spec [--id WI-ANSI-01].");
 
         var rendered = stdout.ToString();
         Assert.Contains("Step [build]", rendered);
         Assert.Contains("Step [test]", rendered);
         Assert.Contains("Verified [repo]", rendered);
+        Assert.Contains("factory/wi-ansi-01[test] (active)", rendered);
         Assert.Contains("Consolidated [Spec] and [ADR] cleanly.", rendered);
     }
 
@@ -572,6 +581,28 @@ public sealed class FactoryCliTests : IDisposable
         Assert.Equal(CliExitCodes.DomainStateError, second.ExitCode);
         Assert.Contains("[STATE ERROR]", second.Stderr);
         Assert.Contains("already exists", second.Stderr);
+    }
+
+    [Fact]
+    public async Task Cli_Run_OnNonGitWorkspaceWithoutNoWorktreeFlag_FailsFastWithActionableError()
+    {
+        var app = new FactoryCliApp();
+
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
+            "--id", "WI-NONGIT-01", "--title", "Non-git check", "--spec", "spec.md", "--adr", "adr.md")).ExitCode);
+        Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
+            app,
+            "approve-spec", "--state-dir", _stateDir, "--id", "WI-NONGIT-01")).ExitCode);
+
+        var (runCode, _, runErr) = await InvokeAsync(
+            app,
+            "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-NONGIT-01", "--stub");
+
+        Assert.Equal(CliExitCodes.DomainStateError, runCode);
+        Assert.Contains("[WORKSPACE ISOLATION ERROR]", runErr);
+        Assert.Contains("--no-worktree", runErr);
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> InvokeAsync(

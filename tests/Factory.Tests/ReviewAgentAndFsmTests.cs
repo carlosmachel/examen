@@ -389,7 +389,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
             app, "approve-spec", "--state-dir", _stateDir, "--id", "WI-MULTI-REV")).ExitCode);
 
         var runResult = await InvokeCliAsync(
-            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-MULTI-REV");
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-MULTI-REV", "--no-worktree");
 
         Assert.Equal(CliExitCodes.Success, runResult.ExitCode);
         Assert.Equal(2, createdClients.Count);
@@ -439,7 +439,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
             app, "approve-spec", "--state-dir", _stateDir, "--id", "WI-SKIP-REV")).ExitCode);
 
         var runResult = await InvokeCliAsync(
-            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-SKIP-REV", "--skip-review");
+            app, "run", "--workspace", _workspaceRoot, "--state-dir", _stateDir, "--id", "WI-SKIP-REV", "--skip-review", "--no-worktree");
 
         Assert.Equal(CliExitCodes.Success, runResult.ExitCode);
         Assert.Equal([FactoryAgentRole.Coding], createdRoles);

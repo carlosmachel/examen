@@ -4,7 +4,8 @@ public sealed record ControlDataPlanePaths(
     string WorkspaceRoot,
     string StateRoot,
     string WorkItemsDirectory,
-    string LogsDirectory);
+    string LogsDirectory,
+    string WorktreesDirectory);
 
 public sealed record ControlPlaneOnlyPaths(
     string StateRoot,
@@ -50,7 +51,8 @@ public static class ControlDataPlaneGuard
             WorkspaceRoot: normalizedWorkspace,
             StateRoot: normalizedState,
             WorkItemsDirectory: Path.Combine(normalizedState, "work-items"),
-            LogsDirectory: Path.Combine(normalizedState, "logs"));
+            LogsDirectory: Path.Combine(normalizedState, "logs"),
+            WorktreesDirectory: Path.Combine(normalizedState, "worktrees"));
     }
 
     private static string NormalizeNonEmptyPath(string path, string optionName)
