@@ -25,6 +25,7 @@ public sealed class ArchitectureBoundaryTests
             "Microsoft.Agents",
             "Microsoft.Extensions.AI",
             "ModelContextProtocol",
+            "OpenTelemetry",
             "System.Diagnostics.Process"
         ];
 
@@ -112,6 +113,9 @@ public sealed class ArchitectureBoundaryTests
             Assert.DoesNotContain(
                 refs,
                 name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(
+                refs,
+                name => name.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase));
         }
 
         var cliRefs = typeof(FactoryCliApp).Assembly

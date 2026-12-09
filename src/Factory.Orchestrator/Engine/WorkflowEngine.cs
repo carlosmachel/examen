@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
+using Factory.Core.Telemetry;
 
 namespace Factory.Orchestrator.Engine;
 
@@ -11,65 +13,97 @@ public sealed class WorkflowEngine
     private readonly ICodingAgent _codingAgent;
     private readonly IBuildVerifier _buildVerifier;
     private readonly IReviewAgent? _reviewAgent;
+    private readonly WorkflowTelemetryMetadata? _telemetryMetadata;
 
     public WorkflowEngine(
         IWorkItemStore store,
         ICodingAgent codingAgent,
         IBuildVerifier buildVerifier,
-        IReviewAgent? reviewAgent)
+        IReviewAgent? reviewAgent,
+        WorkflowTelemetryMetadata? telemetryMetadata = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _codingAgent = codingAgent ?? throw new ArgumentNullException(nameof(codingAgent));
         _buildVerifier = buildVerifier ?? throw new ArgumentNullException(nameof(buildVerifier));
         _reviewAgent = reviewAgent;
+        _telemetryMetadata = telemetryMetadata;
     }
 
     public async Task<WorkItemContext> RunAutonomousLoopAsync(
         string workItemId,
         CancellationToken cancellationToken = default)
     {
+        using var runActivity = FactoryTelemetry.ActivitySource.StartActivity("factory.run");
+        runActivity?.SetTag(FactoryTelemetry.WorkItemId, workItemId);
+
         var context = await _store.LoadAsync(workItemId, cancellationToken)
             ?? throw new KeyNotFoundException($"Work item '{workItemId}' was not found in store.");
 
+        runActivity?.SetTag(FactoryTelemetry.InitialState, context.State.ToString());
         var accumulatedModifiedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        while (context.CanRunAutonomousStep)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (context.State == WorkItemState.Implementing)
+            while (context.CanRunAutonomousStep)
             {
-                await ExecuteImplementingStepAsync(context, accumulatedModifiedFiles, cancellationToken);
-                continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                await ExecuteCurrentStateStepAsync(context, accumulatedModifiedFiles, cancellationToken);
             }
 
-            if (context.State == WorkItemState.Verifying)
-            {
-                await ExecuteVerifyingStepAsync(context, accumulatedModifiedFiles, cancellationToken);
-                continue;
-            }
-
-            if (context.State == WorkItemState.Reviewing)
-            {
-                await ExecuteReviewingStepAsync(context, accumulatedModifiedFiles, cancellationToken);
-            }
+            return context;
         }
-
-        return context;
+        finally
+        {
+            runActivity?.SetTag(FactoryTelemetry.FinalState, context.State.ToString());
+        }
     }
+
+    private Task ExecuteCurrentStateStepAsync(
+        WorkItemContext context,
+        HashSet<string> accumulatedModifiedFiles,
+        CancellationToken cancellationToken) =>
+        context.State switch
+        {
+            WorkItemState.Implementing => ExecuteImplementingStepAsync(context, accumulatedModifiedFiles, cancellationToken),
+            WorkItemState.Verifying => ExecuteVerifyingStepAsync(context, accumulatedModifiedFiles, cancellationToken),
+            WorkItemState.Reviewing => ExecuteReviewingStepAsync(context, accumulatedModifiedFiles, cancellationToken),
+            _ => Task.CompletedTask
+        };
 
     private async Task ExecuteImplementingStepAsync(
         WorkItemContext context,
         HashSet<string> accumulatedModifiedFiles,
         CancellationToken cancellationToken)
     {
+        var attemptNumber = context.AttemptCount + 1;
+        var startedAtUtc = DateTimeOffset.UtcNow;
+        var stopwatch = Stopwatch.StartNew();
+        using var activity = StartStageActivity("factory.implementing", context.Id, attemptNumber, role: "coding");
+
         var agentRequest = new AgentExecutionRequest(
             Context: context,
-            AttemptNumber: context.AttemptCount + 1,
+            AttemptNumber: attemptNumber,
             PreviousFailureSummary: context.LastFailureReason);
 
         var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
+        stopwatch.Stop();
         cancellationToken.ThrowIfCancellationRequested();
+
+        var codingMetadata = _telemetryMetadata?.Coding;
+        var telemetryRecord = new ExecutionTelemetryRecord(
+            Stage: ExecutionStage.Implementing,
+            AttemptNumber: attemptNumber,
+            StartedAtUtc: startedAtUtc,
+            DurationMs: stopwatch.ElapsedMilliseconds,
+            Succeeded: agentResult.Succeeded,
+            StopReason: agentResult.StopReason,
+            Provider: codingMetadata?.Provider,
+            Model: codingMetadata?.Model,
+            IterationsUsed: agentResult.IterationsUsed,
+            TokenUsage: agentResult.TokenUsage,
+            EstimatedCostUsd: codingMetadata?.PricingRate?.CalculateUsd(agentResult.TokenUsage),
+            Summary: agentResult.Summary);
+        RecordStageTelemetry(context, activity, telemetryRecord);
 
         RecordModifiedFiles(agentResult.ModifiedFiles, accumulatedModifiedFiles);
         context.BeginVerification(actor: "orchestrator");
@@ -91,11 +125,22 @@ public sealed class WorkflowEngine
         HashSet<string> accumulatedModifiedFiles,
         CancellationToken cancellationToken)
     {
-        var verification = await _buildVerifier.VerifyAsync(context, cancellationToken);
+        var attemptNumber = context.AttemptCount + 1;
+        var startedAtUtc = DateTimeOffset.UtcNow;
+        var stopwatch = Stopwatch.StartNew();
+        using var activity = StartStageActivity("factory.verifying", context.Id, attemptNumber, role: "verifier");
 
-        if (verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true })
+        var verification = await _buildVerifier.VerifyAsync(context, cancellationToken);
+        stopwatch.Stop();
+
+        var passed = verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true };
+        activity?.SetTag(FactoryTelemetry.VerificationPassed, passed);
+
+        string summary;
+        if (passed)
         {
-            var evidence = EnrichDiffSummary(verification.Evidence, accumulatedModifiedFiles);
+            var evidence = EnrichDiffSummary(verification.Evidence!, accumulatedModifiedFiles);
+            summary = evidence.DiffSummary;
             if (_reviewAgent is not null)
             {
                 context.BeginReview(evidence, actor: "orchestrator");
@@ -107,12 +152,21 @@ public sealed class WorkflowEngine
         }
         else
         {
-            var reason = verification.Passed
+            summary = verification.Passed
                 ? "Verification reported success but returned incomplete acceptance evidence."
                 : verification.FailureReason ?? "Deterministic verification failed.";
 
-            context.RecordVerificationFailure(reason, actor: "orchestrator");
+            context.RecordVerificationFailure(summary, actor: "orchestrator");
         }
+
+        var telemetryRecord = new ExecutionTelemetryRecord(
+            Stage: ExecutionStage.Verifying,
+            AttemptNumber: attemptNumber,
+            StartedAtUtc: startedAtUtc,
+            DurationMs: stopwatch.ElapsedMilliseconds,
+            Succeeded: passed,
+            Summary: summary);
+        RecordStageTelemetry(context, activity, telemetryRecord);
 
         await _store.SaveAsync(context, cancellationToken);
     }
@@ -138,18 +192,42 @@ public sealed class WorkflowEngine
             return;
         }
 
+        var attemptNumber = context.AttemptCount + 1;
+        var startedAtUtc = DateTimeOffset.UtcNow;
+        var stopwatch = Stopwatch.StartNew();
+        using var activity = StartStageActivity("factory.reviewing", context.Id, attemptNumber, role: "review");
+
         var orderedModified = accumulatedModifiedFiles.Count > 0
             ? accumulatedModifiedFiles.OrderBy(static path => path, StringComparer.OrdinalIgnoreCase).ToArray()
             : null;
 
         var reviewRequest = new ReviewRequest(
             Context: context,
-            AttemptNumber: context.AttemptCount + 1,
+            AttemptNumber: attemptNumber,
             VerificationEvidence: context.Evidence,
             ModifiedFiles: orderedModified);
 
         var reviewResult = await _reviewAgent.ReviewAsync(reviewRequest, cancellationToken);
+        stopwatch.Stop();
         cancellationToken.ThrowIfCancellationRequested();
+
+        activity?.SetTag(FactoryTelemetry.ReviewApproved, reviewResult.IsApproved);
+
+        var reviewMetadata = _telemetryMetadata?.Review;
+        var telemetryRecord = new ExecutionTelemetryRecord(
+            Stage: ExecutionStage.Reviewing,
+            AttemptNumber: attemptNumber,
+            StartedAtUtc: startedAtUtc,
+            DurationMs: stopwatch.ElapsedMilliseconds,
+            Succeeded: reviewResult.IsApproved,
+            StopReason: reviewResult.StopReason,
+            Provider: reviewMetadata?.Provider,
+            Model: reviewMetadata?.Model,
+            IterationsUsed: reviewResult.IterationsUsed > 0 ? reviewResult.IterationsUsed : null,
+            TokenUsage: reviewResult.TokenUsage,
+            EstimatedCostUsd: reviewMetadata?.PricingRate?.CalculateUsd(reviewResult.TokenUsage),
+            Summary: reviewResult.Summary);
+        RecordStageTelemetry(context, activity, telemetryRecord);
 
         if (reviewResult.IsApproved)
         {
@@ -163,6 +241,34 @@ public sealed class WorkflowEngine
         }
 
         await _store.SaveAsync(context, cancellationToken);
+    }
+
+    private static Activity? StartStageActivity(
+        string activityName,
+        string workItemId,
+        int attemptNumber,
+        string role)
+    {
+        var activity = FactoryTelemetry.ActivitySource.StartActivity(activityName);
+        if (activity is null)
+        {
+            return null;
+        }
+
+        activity.SetTag(FactoryTelemetry.WorkItemId, workItemId);
+        activity.SetTag(FactoryTelemetry.Attempt, attemptNumber);
+        activity.SetTag(FactoryTelemetry.Role, role);
+        return activity;
+    }
+
+    private static void RecordStageTelemetry(
+        WorkItemContext context,
+        Activity? activity,
+        ExecutionTelemetryRecord record)
+    {
+        context.RecordExecutionTelemetry(record);
+        FactoryTelemetry.ApplyStageTags(activity, record);
+        FactoryTelemetry.RecordStageMetrics(record);
     }
 
     private static string FormatApprovedReviewSummary(ReviewResult result)

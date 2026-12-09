@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Globalization;
 using Factory.Core.Domain;
+using Factory.Core.Telemetry;
 using Microsoft.Extensions.AI;
 
 namespace Factory.Agents.Native;
@@ -9,6 +12,8 @@ internal sealed class AgentInvocationTrackingChatClient : DelegatingChatClient
     private readonly IProgress<string>? _progress;
     private readonly string _progressVerb;
     private readonly string _scopeLabel;
+    private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+    private readonly Func<TimeSpan>? _elapsedProvider;
     private readonly Lock _sync = new();
     private int _iterationsUsed;
     private long _inputTokens;
@@ -23,13 +28,15 @@ internal sealed class AgentInvocationTrackingChatClient : DelegatingChatClient
         int maxIterations,
         IProgress<string>? progress,
         string progressVerb,
-        string scopeLabel)
+        string scopeLabel,
+        Func<TimeSpan>? elapsedProvider = null)
         : base(innerClient)
     {
         _maxIterations = maxIterations;
         _progress = progress;
         _progressVerb = progressVerb;
         _scopeLabel = scopeLabel;
+        _elapsedProvider = elapsedProvider;
     }
 
     public int IterationsUsed
@@ -72,6 +79,7 @@ internal sealed class AgentInvocationTrackingChatClient : DelegatingChatClient
         cancellationToken.ThrowIfCancellationRequested();
 
         int currentIteration;
+        long accumulatedTokensBeforeTurn;
         lock (_sync)
         {
             var toolsStrippedAfterToolCall = _previousTurnRequestedTools
@@ -87,22 +95,71 @@ internal sealed class AgentInvocationTrackingChatClient : DelegatingChatClient
 
             _iterationsUsed++;
             currentIteration = _iterationsUsed;
+            accumulatedTokensBeforeTurn = _totalTokens;
         }
 
-        _progress?.Report($"{_progressVerb} ({_scopeLabel}, turn {currentIteration}/{_maxIterations})...");
+        _progress?.Report(FormatLiveProgress(currentIteration, accumulatedTokensBeforeTurn));
 
-        var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        ChatResponse response;
+        using (var turnActivity = FactoryTelemetry.ActivitySource.StartActivity("factory.llm.turn"))
+        {
+            turnActivity?.SetTag(FactoryTelemetry.Turn, currentIteration);
+            response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+            TagTurnUsage(turnActivity, response.Usage);
+        }
 
         var hasToolCalls = response.Messages.Any(message =>
             message.Contents.OfType<FunctionCallContent>().Any());
 
+        long accumulatedTokensAfterTurn;
         lock (_sync)
         {
             _previousTurnRequestedTools = hasToolCalls;
             RecordUsage(response.Usage);
+            accumulatedTokensAfterTurn = _totalTokens;
+        }
+
+        if (accumulatedTokensAfterTurn > accumulatedTokensBeforeTurn)
+        {
+            _progress?.Report(FormatLiveProgress(currentIteration, accumulatedTokensAfterTurn));
         }
 
         return response;
+    }
+
+    internal static string FormatTokens(long totalTokens) =>
+        totalTokens < 1000
+            ? totalTokens.ToString(CultureInfo.InvariantCulture)
+            : string.Create(CultureInfo.InvariantCulture, $"{totalTokens / 1000.0:0.0}k");
+
+    private string FormatLiveProgress(int currentIteration, long totalTokens)
+    {
+        var elapsedSeconds = Math.Max(0.0, (_elapsedProvider?.Invoke() ?? _stopwatch.Elapsed).TotalSeconds);
+        return totalTokens > 0
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{_progressVerb} ({_scopeLabel}, turn {currentIteration}/{_maxIterations} | {FormatTokens(totalTokens)} tok | {elapsedSeconds:0.0}s)...")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"{_progressVerb} ({_scopeLabel}, turn {currentIteration}/{_maxIterations} | {elapsedSeconds:0.0}s)...");
+    }
+
+    private static void TagTurnUsage(Activity? turnActivity, UsageDetails? usage)
+    {
+        if (turnActivity is null || usage is null)
+        {
+            return;
+        }
+
+        if (usage.InputTokenCount.HasValue)
+        {
+            turnActivity.SetTag(FactoryTelemetry.GenAiInputTokens, usage.InputTokenCount.Value);
+        }
+
+        if (usage.OutputTokenCount.HasValue)
+        {
+            turnActivity.SetTag(FactoryTelemetry.GenAiOutputTokens, usage.OutputTokenCount.Value);
+        }
     }
 
     private void RecordUsage(UsageDetails? usage)

@@ -29,5 +29,11 @@ internal static class CliHelpWriter
         stdout.WriteLine($"  {LlmProviderOptions.ApiModeEnvVar} (optional: 'chat' | 'responses'; default 'chat')");
         stdout.WriteLine("  Per-role overrides: FACTORY_GRILL_LLM_*, FACTORY_CODING_LLM_*, FACTORY_REVIEW_LLM_*");
         stdout.WriteLine("  Legacy compatible:  AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT_NAME, AZURE_OPENAI_API_KEY, AZURE_OPENAI_API_MODE, OPENAI_API_KEY, OPENAI_MODEL");
+        stdout.WriteLine();
+        stdout.WriteLine("Optional FinOps & OpenTelemetry variables:");
+        stdout.WriteLine($"  {LlmPricingResolver.InputCostPer1MEnvVar}, {LlmPricingResolver.OutputCostPer1MEnvVar} (USD per 1M tokens)");
+        stdout.WriteLine("  Per-role pricing:   FACTORY_GRILL_LLM_INPUT_COST_PER_1M / OUTPUT_COST_PER_1M, FACTORY_CODING_LLM_*, FACTORY_REVIEW_LLM_*");
+        stdout.WriteLine($"  {FactoryTelemetryHost.OtlpEndpointEnvVar} (enables OTLP traces & metrics export, e.g. Aspire Dashboard)");
+        stdout.WriteLine($"  {FactoryTelemetryHost.ServiceNameEnvVar} (optional OTLP service name; default '{FactoryTelemetryHost.DefaultServiceName}')");
     }
 }

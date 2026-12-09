@@ -591,7 +591,7 @@ public sealed class FactoryCliGrillTests : IDisposable
         Assert.Contains("[progress] ", stderr);
         Assert.True(
             stderr.Contains("Waiting for model...", StringComparison.Ordinal)
-            || stderr.Contains("Thinking (round 1/8, turn 1/8)...", StringComparison.Ordinal),
+            || stderr.Contains("Thinking (round 1/8, turn 1/8 |", StringComparison.Ordinal),
             $"Expected stderr progress status update, got: '{stderr}'");
         Assert.DoesNotContain("[progress]", stdout);
         Assert.DoesNotContain("\u001b[", stdout, StringComparison.Ordinal);

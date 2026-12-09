@@ -152,7 +152,10 @@ internal static class RunCommandHandler
         CancellationToken cancellationToken)
     {
         IReviewAgent? reviewAgent = skipReview ? null : new StubReviewAgent();
-        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier, reviewAgent);
+        var telemetryMetadata = new WorkflowTelemetryMetadata(
+            Coding: new StageExecutionMetadata("stub", "stub"),
+            Review: skipReview ? null : new StageExecutionMetadata("stub", "stub"));
+        var engine = new WorkflowEngine(store, new StubCodingAgent(), verifier, reviewAgent, telemetryMetadata);
         return engine.RunAutonomousLoopAsync(workItemId, cancellationToken);
     }
 
@@ -162,8 +165,9 @@ internal static class RunCommandHandler
         CancellationToken cancellationToken)
     {
         var codingOptions = LlmProviderOptions.FromEnvironment(FactoryAgentRole.Coding, context.GetEnvironmentVariable);
+        var codingPricing = LlmPricingResolver.ResolveFromEnvironment(FactoryAgentRole.Coding, context.GetEnvironmentVariable);
         using var codingChatClient = context.ChatClientFactory(codingOptions);
-        var (reviewChatClient, ownedReviewClient) = ResolveReviewChatClient(
+        var (reviewChatClient, ownedReviewClient, reviewOptions) = ResolveReviewChatClient(
             parameters.SkipReview,
             codingOptions,
             codingChatClient,
@@ -171,6 +175,15 @@ internal static class RunCommandHandler
 
         try
         {
+            var reviewPricing = reviewOptions is not null
+                ? LlmPricingResolver.ResolveFromEnvironment(FactoryAgentRole.Review, context.GetEnvironmentVariable)
+                : null;
+            var telemetryMetadata = new WorkflowTelemetryMetadata(
+                Coding: new StageExecutionMetadata(codingOptions.Provider, codingOptions.Model, codingPricing),
+                Review: reviewOptions is not null
+                    ? new StageExecutionMetadata(reviewOptions.Provider, reviewOptions.Model, reviewPricing)
+                    : null);
+
             var agentTimeout = parameters.AgentTimeoutSeconds.HasValue
                 ? TimeSpan.FromSeconds(parameters.AgentTimeoutSeconds.Value)
                 : (TimeSpan?)null;
@@ -199,7 +212,12 @@ internal static class RunCommandHandler
                     IReviewAgent? reviewAgent = reviewChatClient is not null
                         ? new NativeReviewAgent(reviewChatClient, workspaceGuard, reviewAgentOptions, progress)
                         : null;
-                    var engine = new WorkflowEngine(parameters.Store, codingAgent, parameters.Verifier, reviewAgent);
+                    var engine = new WorkflowEngine(
+                        parameters.Store,
+                        codingAgent,
+                        parameters.Verifier,
+                        reviewAgent,
+                        telemetryMetadata);
                     return engine.RunAutonomousLoopAsync(parameters.WorkItemId, cancellationToken);
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -210,7 +228,7 @@ internal static class RunCommandHandler
         }
     }
 
-    private static (IChatClient? ReviewClient, IChatClient? OwnedReviewClient) ResolveReviewChatClient(
+    private static (IChatClient? ReviewClient, IChatClient? OwnedReviewClient, LlmProviderOptions? ReviewOptions) ResolveReviewChatClient(
         bool skipReview,
         LlmProviderOptions codingOptions,
         IChatClient codingChatClient,
@@ -218,17 +236,17 @@ internal static class RunCommandHandler
     {
         if (skipReview)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         var reviewOptions = LlmProviderOptions.FromEnvironment(FactoryAgentRole.Review, context.GetEnvironmentVariable);
         if (HasSameClientConfiguration(codingOptions, reviewOptions))
         {
-            return (codingChatClient, null);
+            return (codingChatClient, null, reviewOptions);
         }
 
         var separateClient = context.ChatClientFactory(reviewOptions);
-        return (separateClient, separateClient);
+        return (separateClient, separateClient, reviewOptions);
     }
 
     private static bool HasSameClientConfiguration(LlmProviderOptions left, LlmProviderOptions right) =>

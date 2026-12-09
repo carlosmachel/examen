@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text;
 using Factory.Agents.Native;
 using Factory.Agents.Providers;
 using Factory.Agents.Stubs;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
+using Factory.Core.Telemetry;
 using Factory.Infrastructure.Persistence;
 using Factory.Infrastructure.Security;
 using Microsoft.Extensions.AI;
@@ -51,7 +53,7 @@ internal static class GrillCommandHandler
         EnsureArtifactsCanBeWritten(artifacts, force);
 
         var renderer = new CliConsoleRenderer(context.Stdout, context.Stderr);
-        var (agentFactory, ownedChatClient) = CreateGrillAgentFactory(
+        var (agentFactory, ownedChatClient, grillMetadata) = CreateGrillAgentFactory(
             context,
             useStub,
             workspaceGuard,
@@ -69,7 +71,14 @@ internal static class GrillCommandHandler
                 MaxRounds: maxRounds,
                 UseStub: useStub);
 
-            var outcome = await RunInteractiveGrillLoopAsync(agentFactory, renderer, loopRequest, context, cancellationToken).ConfigureAwait(false);
+            var (outcome, telemetryRecord) = await RunTrackedGrillSessionAsync(
+                agentFactory,
+                renderer,
+                loopRequest,
+                attemptNumber: 1,
+                grillMetadata,
+                context,
+                cancellationToken).ConfigureAwait(false);
             if (outcome.ExitCode != CliExitCodes.Success || outcome.Draft is null)
             {
                 return outcome.ExitCode;
@@ -79,6 +88,7 @@ internal static class GrillCommandHandler
             WriteWorkspaceArtifactsAtomically(workspaceGuard, artifacts, outcome.Draft);
 
             var item = WorkItemContext.Create(id, title, maxAttempts, targets);
+            item.RecordExecutionTelemetry(telemetryRecord);
             item.SubmitForSpecApproval(artifacts.NormalizedSpecRel, artifacts.NormalizedAdrRel, actor);
             await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
@@ -128,7 +138,7 @@ internal static class GrillCommandHandler
         var existingAdr = await File.ReadAllTextAsync(artifacts.AdrFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
         var renderer = new CliConsoleRenderer(context.Stdout, context.Stderr);
-        var (agentFactory, ownedChatClient) = CreateGrillAgentFactory(
+        var (agentFactory, ownedChatClient, grillMetadata) = CreateGrillAgentFactory(
             context,
             useStub,
             workspaceGuard,
@@ -149,7 +159,15 @@ internal static class GrillCommandHandler
                 ExistingAdrMarkdown: existingAdr,
                 RevisionFeedback: feedback);
 
-            var outcome = await RunInteractiveGrillLoopAsync(agentFactory, renderer, loopRequest, context, cancellationToken).ConfigureAwait(false);
+            var grillAttemptNumber = item.ExecutionHistory.Count(static entry => entry.Stage == ExecutionStage.Grill) + 1;
+            var (outcome, telemetryRecord) = await RunTrackedGrillSessionAsync(
+                agentFactory,
+                renderer,
+                loopRequest,
+                grillAttemptNumber,
+                grillMetadata,
+                context,
+                cancellationToken).ConfigureAwait(false);
             if (outcome.ExitCode != CliExitCodes.Success || outcome.Draft is null)
             {
                 return outcome.ExitCode;
@@ -158,6 +176,7 @@ internal static class GrillCommandHandler
             // Atomic HITL 1 revision: AwaitingSpecApproval -> Draft -> write artifacts -> AwaitingSpecApproval -> save.
             item.RequestSpecRevision(feedback, actor);
             WriteWorkspaceArtifactsAtomically(workspaceGuard, artifacts, outcome.Draft);
+            item.RecordExecutionTelemetry(telemetryRecord);
             item.SubmitForSpecApproval(artifacts.NormalizedSpecRel, artifacts.NormalizedAdrRel, actor);
             await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
 
@@ -178,7 +197,7 @@ internal static class GrillCommandHandler
         }
     }
 
-    private static (Func<IProgress<string>?, IGrillAgent> AgentFactory, IChatClient? OwnedChatClient) CreateGrillAgentFactory(
+    private static (Func<IProgress<string>?, IGrillAgent> AgentFactory, IChatClient? OwnedChatClient, StageExecutionMetadata Metadata) CreateGrillAgentFactory(
         CliCommandContext context,
         bool useStub,
         SafePathGuard workspaceGuard,
@@ -187,10 +206,11 @@ internal static class GrillCommandHandler
     {
         if (useStub)
         {
-            return (_ => new StubGrillAgent(), null);
+            return (_ => new StubGrillAgent(), null, new StageExecutionMetadata("stub", "stub"));
         }
 
         var llmOptions = LlmProviderOptions.FromEnvironment(FactoryAgentRole.Grill, context.GetEnvironmentVariable);
+        var pricingRate = LlmPricingResolver.ResolveFromEnvironment(FactoryAgentRole.Grill, context.GetEnvironmentVariable);
         var chatClient = context.ChatClientFactory(llmOptions);
         var grillOptions = new NativeGrillAgentOptions(
             maxIterationsPerRequest: maxIterations ?? 8,
@@ -198,10 +218,54 @@ internal static class GrillCommandHandler
                 ? TimeSpan.FromSeconds(timeoutSeconds.Value)
                 : null);
 
-        return (progress => new NativeGrillAgent(chatClient, workspaceGuard, grillOptions, progress), chatClient);
+        return (
+            progress => new NativeGrillAgent(chatClient, workspaceGuard, grillOptions, progress),
+            chatClient,
+            new StageExecutionMetadata(llmOptions.Provider, llmOptions.Model, pricingRate));
     }
 
-    private static async Task<(int ExitCode, GrillDraft? Draft)> RunInteractiveGrillLoopAsync(
+    private static async Task<(GrillLoopOutcome Outcome, ExecutionTelemetryRecord Telemetry)> RunTrackedGrillSessionAsync(
+        Func<IProgress<string>?, IGrillAgent> agentFactory,
+        CliConsoleRenderer renderer,
+        GrillLoopParameters parameters,
+        int attemptNumber,
+        StageExecutionMetadata metadata,
+        CliCommandContext context,
+        CancellationToken cancellationToken)
+    {
+        var startedAtUtc = DateTimeOffset.UtcNow;
+        var stopwatch = Stopwatch.StartNew();
+        using var activity = FactoryTelemetry.ActivitySource.StartActivity("factory.grill");
+        activity?.SetTag(FactoryTelemetry.WorkItemId, parameters.Id);
+        activity?.SetTag(FactoryTelemetry.Attempt, attemptNumber);
+        activity?.SetTag(FactoryTelemetry.Role, "grill");
+
+        var outcome = await RunInteractiveGrillLoopAsync(agentFactory, renderer, parameters, context, cancellationToken)
+            .ConfigureAwait(false);
+        stopwatch.Stop();
+
+        var succeeded = outcome.ExitCode == CliExitCodes.Success && outcome.Draft is not null;
+        var record = new ExecutionTelemetryRecord(
+            Stage: ExecutionStage.Grill,
+            AttemptNumber: attemptNumber,
+            StartedAtUtc: startedAtUtc,
+            DurationMs: stopwatch.ElapsedMilliseconds,
+            Succeeded: succeeded,
+            StopReason: outcome.StopReason,
+            Provider: metadata.Provider,
+            Model: metadata.Model,
+            IterationsUsed: outcome.IterationsUsed,
+            TokenUsage: outcome.TokenUsage,
+            EstimatedCostUsd: metadata.PricingRate?.CalculateUsd(outcome.TokenUsage),
+            Summary: outcome.Draft?.Summary);
+
+        FactoryTelemetry.ApplyStageTags(activity, record);
+        FactoryTelemetry.RecordStageMetrics(record);
+
+        return (outcome, record);
+    }
+
+    private static async Task<GrillLoopOutcome> RunInteractiveGrillLoopAsync(
         Func<IProgress<string>?, IGrillAgent> agentFactory,
         CliConsoleRenderer renderer,
         GrillLoopParameters parameters,
@@ -210,6 +274,8 @@ internal static class GrillCommandHandler
     {
         var inputReader = context.Stdin ?? TextReader.Null;
         var history = new List<GrillExchange>();
+        var tokenAccumulator = new TokenUsageAccumulator();
+        var totalIterations = 0;
         var forceFinalize = false;
         var round = 1;
 
@@ -230,10 +296,18 @@ internal static class GrillCommandHandler
             var turn = await RunGrillTurnWithProgressAsync(agentFactory, renderer, parameters.UseStub, request, context, cancellationToken)
                 .ConfigureAwait(false);
 
+            totalIterations += turn.IterationsUsed;
+            tokenAccumulator.Add(turn.TokenUsage);
+
             var terminalResult = await TryResolveTerminalTurnAsync(turn, request, context.Stderr).ConfigureAwait(false);
             if (terminalResult.HasValue)
             {
-                return terminalResult.Value;
+                return new GrillLoopOutcome(
+                    terminalResult.Value.ExitCode,
+                    terminalResult.Value.Draft,
+                    totalIterations,
+                    tokenAccumulator.ToUsage(),
+                    terminalResult.Value.StopReason);
             }
 
             await renderer.WriteGrillRoundQuestionsAsync(round, parameters.MaxRounds, turn.Questions).ConfigureAwait(false);
@@ -242,7 +316,12 @@ internal static class GrillCommandHandler
             if (IsCancelInput(answer))
             {
                 await context.Stdout.WriteLineAsync("Grill session cancelled. No files or state were written.").ConfigureAwait(false);
-                return (CliExitCodes.Cancelled, null);
+                return new GrillLoopOutcome(
+                    CliExitCodes.Cancelled,
+                    Draft: null,
+                    totalIterations,
+                    tokenAccumulator.ToUsage(),
+                    AgentStopReason.Cancelled);
             }
 
             var trimmed = answer!.Trim();
@@ -280,7 +359,7 @@ internal static class GrillCommandHandler
             cancellationToken);
     }
 
-    private static async Task<(int ExitCode, GrillDraft? Draft)?> TryResolveTerminalTurnAsync(
+    private static async Task<(int ExitCode, GrillDraft? Draft, AgentStopReason StopReason)?> TryResolveTerminalTurnAsync(
         GrillTurnResult turn,
         GrillSessionRequest request,
         TextWriter stderr)
@@ -288,13 +367,16 @@ internal static class GrillCommandHandler
         if (turn.Status == GrillTurnStatus.Cancelled)
         {
             await stderr.WriteLineAsync($"[CANCELLED] {turn.ErrorMessage ?? "Grill session cancelled."}").ConfigureAwait(false);
-            return (CliExitCodes.Cancelled, null);
+            return (CliExitCodes.Cancelled, null, AgentStopReason.Cancelled);
         }
 
         if (turn.Status is GrillTurnStatus.TimedOut or GrillTurnStatus.Failed)
         {
             await stderr.WriteLineAsync($"[GRILL ERROR] ({turn.Status}) {turn.ErrorMessage ?? "Grill turn failed."}").ConfigureAwait(false);
-            return (CliExitCodes.UnexpectedError, null);
+            var stopReason = turn.Status == GrillTurnStatus.TimedOut
+                ? AgentStopReason.TimedOut
+                : AgentStopReason.Failed;
+            return (CliExitCodes.UnexpectedError, null, stopReason);
         }
 
         if (turn.Status == GrillTurnStatus.ReadyToDraft)
@@ -302,10 +384,10 @@ internal static class GrillCommandHandler
             if (turn.Draft is null)
             {
                 await stderr.WriteLineAsync("[GRILL ERROR] Grill agent returned ReadyToDraft without draft content.").ConfigureAwait(false);
-                return (CliExitCodes.UnexpectedError, null);
+                return (CliExitCodes.UnexpectedError, null, AgentStopReason.Failed);
             }
 
-            return (CliExitCodes.Success, turn.Draft);
+            return (CliExitCodes.Success, turn.Draft, AgentStopReason.Completed);
         }
 
         if (request.ForceFinalize)
@@ -313,7 +395,7 @@ internal static class GrillCommandHandler
             await stderr.WriteLineAsync(
                 $"[GRILL ERROR] Grill agent returned '{turn.Status}' on round {request.RoundNumber}/{request.MaxRounds} even though ForceFinalize was required.")
                 .ConfigureAwait(false);
-            return (CliExitCodes.UnexpectedError, null);
+            return (CliExitCodes.UnexpectedError, null, AgentStopReason.Failed);
         }
 
         return null;
@@ -503,6 +585,39 @@ internal static class GrillCommandHandler
         string? ExistingSpecMarkdown = null,
         string? ExistingAdrMarkdown = null,
         string? RevisionFeedback = null);
+
+    private sealed record GrillLoopOutcome(
+        int ExitCode,
+        GrillDraft? Draft,
+        int IterationsUsed,
+        AgentTokenUsage? TokenUsage,
+        AgentStopReason StopReason);
+
+    private sealed class TokenUsageAccumulator
+    {
+        private bool _hasUsage;
+        private long _inputTokens;
+        private long _outputTokens;
+        private long _totalTokens;
+
+        public void Add(AgentTokenUsage? usage)
+        {
+            if (usage is null)
+            {
+                return;
+            }
+
+            _hasUsage = true;
+            var input = usage.InputTokens ?? 0L;
+            var output = usage.OutputTokens ?? 0L;
+            _inputTokens += input;
+            _outputTokens += output;
+            _totalTokens += usage.TotalTokens ?? (input + output);
+        }
+
+        public AgentTokenUsage? ToUsage() =>
+            _hasUsage ? new AgentTokenUsage(_inputTokens, _outputTokens, _totalTokens) : null;
+    }
 
     private sealed record GrillArtifactPaths(
         string SpecRelPath,

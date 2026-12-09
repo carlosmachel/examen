@@ -43,7 +43,7 @@ public sealed class NativeReviewAgent : IReviewAgent
 
         if (cancellationToken.IsCancellationRequested)
         {
-            return CreateFailedResult(AgentStopReason.Cancelled, "Review was cancelled before starting.", tokenUsage: null);
+            return CreateFailedResult(AgentStopReason.Cancelled, "Review was cancelled before starting.", tokenUsage: null, iterationsUsed: 0);
         }
 
         _progress?.Report("Reviewing changes against Spec & ADR...");
@@ -97,21 +97,22 @@ public sealed class NativeReviewAgent : IReviewAgent
                 return CreateFailedResult(
                     AgentStopReason.MaxIterationsReached,
                     $"Review agent reached MaximumIterationsPerRequest ({_options.MaxIterationsPerRequest}) without producing a structured verdict.",
-                    tokenUsage);
+                    tokenUsage,
+                    tracker.IterationsUsed);
             }
 
-            return ParseStructuredResponse(response.Text, tokenUsage);
+            return ParseStructuredResponse(response.Text, tokenUsage, tracker.IterationsUsed);
         }
         catch (OperationCanceledException)
         {
             var tokenUsage = tracker.GetTokenUsage();
             return cancellationToken.IsCancellationRequested
-                ? CreateFailedResult(AgentStopReason.Cancelled, "Review was cancelled by caller.", tokenUsage)
-                : CreateFailedResult(AgentStopReason.TimedOut, $"Review agent timed out after {_options.ExecutionTimeout.TotalSeconds:0.##}s.", tokenUsage);
+                ? CreateFailedResult(AgentStopReason.Cancelled, "Review was cancelled by caller.", tokenUsage, tracker.IterationsUsed)
+                : CreateFailedResult(AgentStopReason.TimedOut, $"Review agent timed out after {_options.ExecutionTimeout.TotalSeconds:0.##}s.", tokenUsage, tracker.IterationsUsed);
         }
         catch (Exception ex)
         {
-            return CreateFailedResult(AgentStopReason.Failed, $"Review agent failed unexpectedly: {ex.Message}", tracker.GetTokenUsage());
+            return CreateFailedResult(AgentStopReason.Failed, $"Review agent failed unexpectedly: {ex.Message}", tracker.GetTokenUsage(), tracker.IterationsUsed);
         }
     }
 
@@ -163,47 +164,47 @@ public sealed class NativeReviewAgent : IReviewAgent
         builder.AppendLine(content);
     }
 
-    private static ReviewResult ParseStructuredResponse(string? rawText, AgentTokenUsage? tokenUsage)
+    private static ReviewResult ParseStructuredResponse(string? rawText, AgentTokenUsage? tokenUsage, int iterationsUsed)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
-            return CreateFailedResult(AgentStopReason.Failed, "Review agent returned an empty response instead of the required JSON payload.", tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, "Review agent returned an empty response instead of the required JSON payload.", tokenUsage, iterationsUsed);
         }
 
         var jsonPayload = StructuredJsonExtractor.ExtractJsonObject(rawText);
         if (string.IsNullOrWhiteSpace(jsonPayload))
         {
-            return CreateFailedResult(AgentStopReason.Failed, "Review agent response did not contain a valid JSON object.", tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, "Review agent response did not contain a valid JSON object.", tokenUsage, iterationsUsed);
         }
 
         try
         {
             using var document = JsonDocument.Parse(jsonPayload);
-            return ParseJsonRoot(document.RootElement, tokenUsage);
+            return ParseJsonRoot(document.RootElement, tokenUsage, iterationsUsed);
         }
         catch (JsonException ex)
         {
-            return CreateFailedResult(AgentStopReason.Failed, $"Review agent returned malformed JSON: {ex.Message}", tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, $"Review agent returned malformed JSON: {ex.Message}", tokenUsage, iterationsUsed);
         }
     }
 
-    private static ReviewResult ParseJsonRoot(JsonElement root, AgentTokenUsage? tokenUsage)
+    private static ReviewResult ParseJsonRoot(JsonElement root, AgentTokenUsage? tokenUsage, int iterationsUsed)
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return CreateFailedResult(AgentStopReason.Failed, "Review agent JSON payload must be a JSON object.", tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, "Review agent JSON payload must be a JSON object.", tokenUsage, iterationsUsed);
         }
 
         var summary = StructuredJsonExtractor.TryGetString(root, "summary")?.Trim();
         if (!StructuredJsonExtractor.TryGetPropertyIgnoreCase(root, "findings", out var findingsElement)
             || findingsElement.ValueKind != JsonValueKind.Array)
         {
-            return CreateFailedResult(AgentStopReason.Failed, "Review agent JSON payload is missing required array field 'findings'.", tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, "Review agent JSON payload is missing required array field 'findings'.", tokenUsage, iterationsUsed);
         }
 
         if (!TryParseFindings(findingsElement, out var findings, out var parseError))
         {
-            return CreateFailedResult(AgentStopReason.Failed, parseError!, tokenUsage);
+            return CreateFailedResult(AgentStopReason.Failed, parseError!, tokenUsage, iterationsUsed);
         }
 
         var effectiveSummary = string.IsNullOrWhiteSpace(summary) ? BuildFallbackSummary(findings) : summary;
@@ -214,7 +215,8 @@ public sealed class NativeReviewAgent : IReviewAgent
             Findings: findings,
             StopReason: AgentStopReason.Completed,
             ErrorMessage: null,
-            TokenUsage: tokenUsage);
+            TokenUsage: tokenUsage,
+            IterationsUsed: iterationsUsed);
     }
 
     private static bool TryParseFindings(JsonElement findingsArray, out List<ReviewFinding> findings, out string? error)
@@ -305,12 +307,14 @@ public sealed class NativeReviewAgent : IReviewAgent
     private static ReviewResult CreateFailedResult(
         AgentStopReason stopReason,
         string errorMessage,
-        AgentTokenUsage? tokenUsage) =>
+        AgentTokenUsage? tokenUsage,
+        int iterationsUsed) =>
         new(
             Succeeded: false,
             Summary: errorMessage,
             Findings: [],
             StopReason: stopReason,
             ErrorMessage: errorMessage,
-            TokenUsage: tokenUsage);
+            TokenUsage: tokenUsage,
+            IterationsUsed: iterationsUsed);
 }

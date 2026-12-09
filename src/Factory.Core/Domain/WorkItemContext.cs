@@ -6,6 +6,7 @@ public sealed class WorkItemContext
 
     private readonly List<StateTransition> _transitionHistory;
     private readonly List<VerificationTarget> _verificationTargets;
+    private readonly List<ExecutionTelemetryRecord> _executionHistory;
 
     private WorkItemContext(WorkItemSnapshot snapshot)
     {
@@ -22,6 +23,7 @@ public sealed class WorkItemContext
         WorkspaceIsolation = snapshot.WorkspaceIsolation;
         _transitionHistory = snapshot.TransitionHistory is null ? [] : [.. snapshot.TransitionHistory];
         _verificationTargets = snapshot.VerificationTargets is null ? [] : [.. snapshot.VerificationTargets];
+        _executionHistory = snapshot.ExecutionHistory is null ? [] : [.. snapshot.ExecutionHistory];
     }
 
     public string Id { get; }
@@ -37,6 +39,11 @@ public sealed class WorkItemContext
     public WorkspaceIsolationInfo? WorkspaceIsolation { get; private set; }
     public IReadOnlyList<StateTransition> TransitionHistory => _transitionHistory.AsReadOnly();
     public IReadOnlyList<VerificationTarget> VerificationTargets => _verificationTargets.AsReadOnly();
+    public IReadOnlyList<ExecutionTelemetryRecord> ExecutionHistory => _executionHistory.AsReadOnly();
+
+    public AgentTokenUsage? TotalTokenUsage => ComputeTotalTokenUsage();
+    public decimal? TotalEstimatedCostUsd => ComputeTotalEstimatedCostUsd();
+    public long TotalDurationMs => _executionHistory.Sum(static entry => entry.DurationMs);
 
     public bool IsTerminal => State is WorkItemState.Accepted or WorkItemState.Rejected;
 
@@ -140,7 +147,30 @@ public sealed class WorkItemContext
         Evidence,
         [.. _transitionHistory],
         _verificationTargets.Count > 0 ? [.. _verificationTargets] : null,
-        WorkspaceIsolation);
+        WorkspaceIsolation,
+        _executionHistory.Count > 0 ? [.. _executionHistory] : null);
+
+    public void RecordExecutionTelemetry(ExecutionTelemetryRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        if (record.AttemptNumber < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(record), "AttemptNumber must not be negative.");
+        }
+
+        if (record.DurationMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(record), "DurationMs must not be negative.");
+        }
+
+        if (record.EstimatedCostUsd is < 0m)
+        {
+            throw new ArgumentOutOfRangeException(nameof(record), "EstimatedCostUsd must not be negative.");
+        }
+
+        _executionHistory.Add(record);
+    }
 
     public void AttachWorkspaceIsolation(WorkspaceIsolationInfo info)
     {
@@ -509,6 +539,47 @@ public sealed class WorkItemContext
         {
             throw new ArgumentException("Value must not be empty.", paramName);
         }
+    }
+
+    private AgentTokenUsage? ComputeTotalTokenUsage()
+    {
+        var usages = _executionHistory
+            .Select(static entry => entry.TokenUsage)
+            .Where(static usage => usage is not null)
+            .ToArray();
+
+        if (usages.Length == 0)
+        {
+            return null;
+        }
+
+        long inputTokens = 0;
+        long outputTokens = 0;
+        long totalTokens = 0;
+
+        foreach (var usage in usages)
+        {
+            var entryInput = usage!.InputTokens ?? 0L;
+            var entryOutput = usage.OutputTokens ?? 0L;
+            inputTokens += entryInput;
+            outputTokens += entryOutput;
+            totalTokens += usage.TotalTokens ?? (entryInput + entryOutput);
+        }
+
+        return new AgentTokenUsage(inputTokens, outputTokens, totalTokens);
+    }
+
+    private decimal? ComputeTotalEstimatedCostUsd()
+    {
+        var costs = _executionHistory
+            .Select(static entry => entry.EstimatedCostUsd)
+            .Where(static cost => cost.HasValue)
+            .Select(static cost => cost!.Value)
+            .ToArray();
+
+        return costs.Length == 0
+            ? null
+            : Math.Round(costs.Sum(), 6, MidpointRounding.AwayFromZero);
     }
 
     private void TransitionTo(

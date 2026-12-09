@@ -76,6 +76,7 @@ public sealed class FactoryCliApp
                 return CliExitCodes.Success;
             }
 
+            using var telemetryHost = FactoryTelemetryHost.StartIfConfigured(_getEnvironmentVariable);
             return await DispatchCommandAsync(command, commandContext, cancellationToken).ConfigureAwait(false);
         }
         catch (CliUsageException ex)

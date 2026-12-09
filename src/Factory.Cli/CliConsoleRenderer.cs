@@ -1,3 +1,4 @@
+using System.Globalization;
 using Factory.Core.Domain;
 using Spectre.Console;
 
@@ -181,6 +182,8 @@ internal sealed class CliConsoleRenderer
             table.AddRow("[grey]LastFailure[/]", $"[red]{Markup.Escape(result.LastFailureReason)}[/]");
         }
 
+        AddAnsiFinOpsRows(table, result);
+
         var panel = new Panel(table)
         {
             Header = new PanelHeader($"[bold cyan] Run Summary ({Markup.Escape(result.Id)}) [/]"),
@@ -208,6 +211,8 @@ internal sealed class CliConsoleRenderer
         {
             await _stdout.WriteLineAsync($"  LastFailureReason: {result.LastFailureReason}").ConfigureAwait(false);
         }
+
+        await WritePlainFinOpsAsync(result, indent: "  ").ConfigureAwait(false);
     }
 
     private static void WriteStatusAnsi(IAnsiConsole ansiConsole, WorkItemContext item, string targetsSummary)
@@ -230,6 +235,8 @@ internal sealed class CliConsoleRenderer
         {
             AddAnsiStatusEvidenceRows(table, item.Evidence);
         }
+
+        AddAnsiFinOpsRows(table, item);
 
         var panel = new Panel(table)
         {
@@ -260,6 +267,8 @@ internal sealed class CliConsoleRenderer
         {
             await WritePlainStatusEvidenceAsync(item.Evidence).ConfigureAwait(false);
         }
+
+        await WritePlainFinOpsAsync(item, indent: string.Empty).ConfigureAwait(false);
     }
 
     private static Table CreateKeyValueTable()
@@ -412,5 +421,87 @@ internal sealed class CliConsoleRenderer
             await _stdout.WriteLineAsync($"    - {step.StepName}: Succeeded={step.Succeeded}, ExitCode={step.ExitCode}, TimedOut={step.TimedOut}, Log={step.LogFilePath ?? "(none)"}")
                 .ConfigureAwait(false);
         }
+    }
+
+    private static void AddAnsiFinOpsRows(Table table, WorkItemContext item)
+    {
+        if (item.ExecutionHistory.Count == 0)
+        {
+            return;
+        }
+
+        table.AddRow("[grey]Telemetry[/]", Markup.Escape(FormatFinOpsSummary(item)));
+        table.AddRow("[grey]Stages[/]", Markup.Escape(FormatStageBreakdown(item.ExecutionHistory)));
+    }
+
+    private async Task WritePlainFinOpsAsync(WorkItemContext item, string indent)
+    {
+        if (item.ExecutionHistory.Count == 0)
+        {
+            return;
+        }
+
+        await _stdout.WriteLineAsync($"{indent}Telemetry: {FormatFinOpsSummary(item)}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"{indent}Stages:    {FormatStageBreakdown(item.ExecutionHistory)}").ConfigureAwait(false);
+    }
+
+    private static string FormatFinOpsSummary(WorkItemContext item)
+    {
+        var parts = new List<string>(3)
+        {
+            string.Create(CultureInfo.InvariantCulture, $"Duration={item.TotalDurationMs / 1000.0:0.00}s")
+        };
+
+        if (item.TotalTokenUsage is { } usage)
+        {
+            parts.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"Tokens={usage.InputTokens ?? 0} in / {usage.OutputTokens ?? 0} out / {usage.TotalTokens ?? 0} total"));
+        }
+
+        if (item.TotalEstimatedCostUsd.HasValue)
+        {
+            parts.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"EstCost=${item.TotalEstimatedCostUsd.Value:0.0000##}"));
+        }
+
+        return string.Join(" | ", parts);
+    }
+
+    private static string FormatStageBreakdown(IReadOnlyList<ExecutionTelemetryRecord> history)
+    {
+        var summaries = history
+            .GroupBy(static entry => entry.Stage)
+            .Select(static group => FormatStageGroup(group.Key, group))
+            .ToArray();
+
+        return string.Join(", ", summaries);
+    }
+
+    private static string FormatStageGroup(ExecutionStage stage, IEnumerable<ExecutionTelemetryRecord> entries)
+    {
+        var list = entries.ToArray();
+        var durationSeconds = list.Sum(static entry => entry.DurationMs) / 1000.0;
+        var modelLabel = FormatStageModelLabel(list[^1]);
+
+        return string.IsNullOrEmpty(modelLabel)
+            ? string.Create(CultureInfo.InvariantCulture, $"{stage}({list.Length}): {durationSeconds:0.00}s")
+            : string.Create(CultureInfo.InvariantCulture, $"{stage}({list.Length}, {modelLabel}): {durationSeconds:0.00}s");
+    }
+
+    private static string FormatStageModelLabel(ExecutionTelemetryRecord entry)
+    {
+        var hasProvider = !string.IsNullOrWhiteSpace(entry.Provider);
+        var hasModel = !string.IsNullOrWhiteSpace(entry.Model);
+
+        if (hasProvider && hasModel)
+        {
+            return $"{entry.Provider!.Trim()}/{entry.Model!.Trim()}";
+        }
+
+        return hasProvider
+            ? entry.Provider!.Trim()
+            : entry.Model?.Trim() ?? string.Empty;
     }
 }
