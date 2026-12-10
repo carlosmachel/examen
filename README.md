@@ -1,14 +1,37 @@
 # SoftwareFactory
 
-Fábrica de software autoral (*clean room*) em **C# / .NET 10** (`SoftwareFactory.slnx`) orientada por **orquestração determinística (FSM)**, separação estrita de camadas por eixo de mudança e controle humano em **2 checkpoints de aprovação (HITL)** com **teto automático de tentativas (`MaxAttempts = 3`)**.
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/)
+[![Tests](https://img.shields.io/badge/xUnit_Tests-154%2F154_passing-brightgreen.svg)](#quickstart-net-10)
+[![Warnings](https://img.shields.io/badge/Build_Warnings-0-brightgreen.svg)](#engineering-standards--quality-floor)
+[![ADRs](https://img.shields.io/badge/ADRs-11_Accepted_(ADR--001..011)-informational.svg)](#architecture-decision-records-adrs)
 
-O domínio (`Factory.Core`) é isolado de I/O, processos de SO, UI de terminal e SDKs de IA — garantia validada automaticamente por `ArchitectureBoundaryTests`.
+A clean-room, deterministic **Software Factory** written in **C# / .NET 10** (`SoftwareFactory.slnx`) built around a strict **Finite State Machine (FSM)**, **two Human-in-the-Loop (HITL) approval checkpoints**, bounded autonomous retries (`MaxAttempts = 3`), **adversarial read-only code review**, **Git worktree isolation with two-layer protected-path defense**, **multi-provider per-role LLM routing**, and **OpenTelemetry + FinOps observability**.
+
+> **Milestone 4 (Marco 4) Complete:** All 11 ADRs (`ADR-001` through `ADR-011`) are implemented and verified with **154/154 deterministic offline xUnit tests** and **0 build warnings** (`TreatWarningsAsErrors=true`, `SonarAnalyzer.CSharp`, and `ArchitectureBoundaryTests`).
 
 ---
 
-## Arquitetura Real dos Projetos (`.csproj`) — *Dogfooding via `Repo2Mermaid`*
+## Core Capabilities
 
-O diagrama abaixo foi gerado automaticamente rodando o **[`Repo2Mermaid`](../repo2mermaid)** (primeiro produto construído ponta a ponta pela própria `SoftwareFactory`) sobre `SoftwareFactory.slnx`:
+- **Deterministic FSM Orchestration (`Factory.Core` + `Factory.Orchestrator`):** Pure, state-validated workflow (`Draft -> AwaitingSpecApproval -> Implementing -> Verifying -> Reviewing -> AwaitingAcceptance -> Accepted | Rejected`, with safe `EscalatedToHuman` pause after `MaxAttempts = 3`).
+- **Interactive Spec Discovery (`IGrillAgent`):** Read-only grounded interview agent (`list_files`, `read_file` only) that drafts your Spec and ADR before any code is written, with iterative `revise-spec` support.
+- **Confined Coding Agent (`ICodingAgent`):** In-process `NativeLlmCodingAgent` built on `Microsoft.Extensions.AI` with a minimal 5-tool file ACI (no shell/build/test tools), Spec/ADR grounding, and `IWorkspacePathGuard` confinement (blocks path traversal, symlink escapes, and `.git/`/`bin/`/`obj/`).
+- **Deterministic OS Verification (`IBuildVerifier`):** Out-of-process `ProcessBuildVerifier` + multi-stack adapter contract (`DotNetVerificationAdapter`) with process-tree timeout kills and real stdout/stderr evidence.
+- **Adversarial Read-Only Review (`IReviewAgent`, ADR-009):** Runs in a clean context after deterministic build/test verification passes, using strictly read-only tools (`list_files`, `read_file`) to catch stubs, missing spec requirements, and trivial tests. Deterministic severity gate: `Warning` findings surface to humans at HITL Checkpoint 2; `Blocking` findings loop back to `Implementing` with actionable feedback.
+- **Git Worktree Isolation & 2-Layer `ProtectedPathPolicy` (ADR-010):** By default, `factory run` executes inside an isolated Control-Plane worktree (`<state-dir>/worktrees/<id>` on branch `factory/<id>`), keeping your active `--workspace` branch untouched. Governance, build/analyzer configs, CI workflows, architecture boundary tests, and approved Spec/ADR files are protected across **Layer 1 (preventive ACI guard)** and **Layer 2 (detective `ProtectedPathsBuildVerifier` Git gate)**.
+- **Multi-Provider LLM Registry & Per-Role Routing (ADR-008):** Built-in providers for **Azure OpenAI / Azure AI Foundry** (`azure-openai`, `DefaultAzureCredential` or API key), **OpenAI** (`openai`), and **OpenAI-compatible local/custom endpoints** (`openai-compatible`, e.g., **Ollama** / **LM Studio**), supporting both `chat` and `responses` API modes with strict cross-provider credential isolation across `Grill`, `Coding`, and `Review` roles.
+- **OpenTelemetry Observability & FinOps Ledger (ADR-011):** Zero `OpenTelemetry.*` NuGet packages in the 4 core libraries (pure BCL `System.Diagnostics.ActivitySource` and `Meter`), opt-in OTLP export in `Factory.Cli` (ready for **.NET Aspire Dashboard**), immutable per-stage `ExecutionHistory` persisted in WorkItem JSON snapshots, optional per-1M token USD pricing, and a live iteration meter (`turn X/Y | 18.4k tok | 4.2s`).
+
+---
+
+## Clean Architecture & Project Boundaries
+
+`SoftwareFactory` enforces a strict Clean Architecture split into **4 internal library/engine projects + 1 Composition Root (`Factory.Cli`)**, automatically verified by `tests/Factory.Tests/ArchitectureBoundaryTests.cs`.
+
+### Actual `.csproj` Dependency Graph — *Dogfooding via `Repo2Mermaid`*
+
+The diagram below was generated automatically by running **`Repo2Mermaid`** (the first product built end-to-end by `SoftwareFactory` itself) against `SoftwareFactory.slnx`:
 
 ```mermaid
 flowchart LR
@@ -34,72 +57,209 @@ Factory_Tests --> Factory_Infrastructure
 Factory_Tests --> Factory_Orchestrator
 ```
 
-### Papel de cada projeto
-- **`Factory.Core`:** domínio, FSM (`WorkItemContext`, `WorkItemState`), evidência de aceite e portas (`IWorkItemStore`, `IGrillAgent`, `ICodingAgent`, `IBuildVerifier`, `IWorkspacePathGuard`) — **zero dependências externas**.
-- **`Factory.Infrastructure`:** persistência atômica (`JsonFileWorkItemStore`), segurança de caminho (`SafePathGuard` com proteção contra *symlink escape*) e verificação determinística via SO (`ProcessBuildVerifier` + `DotNetVerificationAdapter`).
-- **`Factory.Agents`:** agentes in-process em `Microsoft.Agents.AI` / `Microsoft.Extensions.AI` (`NativeGrillAgent` estritamente *read-only* com 2 tools; `NativeLlmCodingAgent` confinado a 5 tools sem shell + injeção de Spec/ADR) e provedor Azure AI Foundry / Azure OpenAI (`ChatCompletions` e `Responses API`).
-- **`Factory.Orchestrator`:** `WorkflowEngine` determinístico (loop `Implementing -> Verifying`, acumulação de `ModifiedFiles` no `DiffSummary`, teto `MaxAttempts = 3`).
-- **`Factory.Cli`:** *Composition Root* único, separação física **Control Plane (`--state-dir`) vs Data Plane (`--workspace`)**, subcomandos 1:1 com a FSM e TUI legível com `Spectre.Console` (spinner vivo em `stderr` + *word-wrap*).
+### Project Responsibilities
+
+| Project | Role | Enforced Boundaries |
+|---|---|---|
+| **`Factory.Core`** | Pure domain model, FSM (`WorkItemContext`, `WorkItemState`), `ProtectedPathPolicy`, FinOps `ExecutionHistory`, BCL `FactoryTelemetry` contract, and ports (`IWorkItemStore`, `IGrillAgent`, `ICodingAgent`, `IReviewAgent`, `IBuildVerifier`, `IWorkspacePathGuard`, `IWorkspaceIsolationManager`). | Zero external NuGet packages; zero `System.IO`, `System.Diagnostics.Process`, AI SDKs, or `Spectre.Console`. |
+| **`Factory.Infrastructure`** | Atomic JSON persistence (`JsonFileWorkItemStore`), path/symlink security (`SafePathGuard`), OS verification (`ProcessBuildVerifier`, `DotNetVerificationAdapter`), Git worktree lifecycle (`GitWorktreeManager`), and Layer-2 tamper gate (`ProtectedPathsBuildVerifier`). | Never references `Factory.Agents`, `Factory.Orchestrator`, `Factory.Cli`, AI SDKs, `OpenTelemetry.*`, or `Spectre.Console`. |
+| **`Factory.Agents`** | In-process agents (`NativeGrillAgent`, `NativeLlmCodingAgent`, `NativeReviewAgent`), confined ACI (`WorkspaceAciToolkit`), live iteration meter (`AgentInvocationTrackingChatClient`), multi-provider `LlmChatClientRegistry`, `LlmPricingResolver`, and deterministic `--stub` agents. | Never references `Factory.Infrastructure`, `Factory.Orchestrator`, `Factory.Cli`, `OpenTelemetry.*`, or `Spectre.Console`. |
+| **`Factory.Orchestrator`** | Deterministic `WorkflowEngine` driving the bounded `Implementing -> Verifying -> Reviewing` loop, `ModifiedFiles` accumulation, and per-stage telemetry/FinOps recording. | Never references `Factory.Cli`, LLM provider SDKs, `OpenTelemetry.*`, or `Spectre.Console`. |
+| **`Factory.Cli`** | Sole Composition Root, physical **Control Plane (`--state-dir`) vs Data Plane (`--workspace`)** guard, 1:1 FSM subcommands, optional OTLP telemetry host (`FactoryTelemetryHost`), and `Spectre.Console` TUI. | Never references LLM provider SDKs directly (`Azure.AI.OpenAI`, `Azure.Identity`, `OpenAI`) and owns zero domain transition rules. |
 
 ---
 
-## Fluxo Implementado na FSM (`WorkItemContext` + `WorkflowEngine`)
+## FSM Lifecycle (`WorkItemContext` + `WorkflowEngine`)
 
 ```mermaid
 flowchart LR
-    Draft["Draft"] -->|"factory grill (Read-Only)"| HITL1["AwaitingSpecApproval (Checkpoint 1)"]
+    Draft["Draft"] -->|"factory grill (Read-Only)"| HITL1["AwaitingSpecApproval (HITL 1)"]
     HITL1 -->|"factory revise-spec"| Draft
     HITL1 -->|"factory reject"| Rejected["Rejected (Terminal)"]
 
     HITL1 -->|"factory approve-spec"| Impl["Implementing (ICodingAgent)"]
 
-    subgraph AUTO["Loop Autônomo - WorkflowEngine (MaxAttempts = 3)"]
-        Impl -->|"BeginVerification()"| Verify["Verifying (IBuildVerifier / SO)"]
-        Verify -->|"Falhou (AttemptCount < 3)"| Impl
+    subgraph AUTO["Autonomous Loop - WorkflowEngine (MaxAttempts = 3, Isolated Worktree)"]
+        Impl -->|"BeginVerification()"| Verify["Verifying (IBuildVerifier + Layer-2 Guard)"]
+        Verify -->|"Failed (AttemptCount < 3)"| Impl
+        Verify -->|"Passed"| Review["Reviewing (IReviewAgent - Read-Only)"]
+        Review -->|"Blocking Finding (AttemptCount < 3)"| Impl
     end
 
-    Verify -->|"Falhou (3/3)"| Escalated["EscalatedToHuman (Pausa segura)"]
+    Verify -->|"Failed (3/3)"| Escalated["EscalatedToHuman (Safe Pause)"]
+    Review -->|"Blocking (3/3)"| Escalated
     Escalated -->|"factory resume --guidance"| Impl
     Escalated -->|"factory resume --return-to-spec"| HITL1
     Escalated -->|"factory reject"| Rejected
 
-    Verify -->|"Passou com evidência real"| HITL2["AwaitingAcceptance (Checkpoint 2)"]
-    HITL2 -->|"factory accept"| Accepted["Accepted (Terminal)"]
+    Review -->|"Approved (or --skip-review)"| HITL2["AwaitingAcceptance (HITL 2)"]
+    HITL2 -->|"factory diff [--stat]"| HITL2
+    HITL2 -->|"factory accept [--merge]"| Accepted["Accepted (Terminal)"]
     HITL2 -->|"factory request-changes"| Impl
-    HITL2 -->|"factory reject"| Rejected
+    HITL2 -->|"factory reject (Zero-Residue Rollback)"| Rejected
 ```
+
+There is also a standalone interactive FSM visualizer in [docs/visual/fsm-visualizer.html](docs/visual/fsm-visualizer.html).
 
 ---
 
-## Como Executar
+## Quickstart (.NET 10)
+
+### Prerequisites
+- **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
+- **Git** (used by default for per-work-item worktree isolation)
+
+### 1. Clone, Build & Run All 154 Deterministic Tests
 
 ```bash
-# Restaurar e compilar a solução (.NET 10, 0 warnings)
-dotnet build SoftwareFactory.slnx
+# Clean build (0 warnings, 0 errors — TreatWarningsAsErrors + SonarAnalyzer enabled)
+dotnet build SoftwareFactory.slnx --no-incremental
 
-# Rodar a suíte completa de testes determinísticos (xUnit + ArchitectureBoundaryTests)
+# Run the complete offline xUnit suite (154/154 tests, including ArchitectureBoundaryTests)
 dotnet test SoftwareFactory.slnx --no-build
 
-# Ver todos os subcomandos e variáveis de ambiente da CLI
+# Inspect all CLI commands and environment variables
 dotnet run --project src/Factory.Cli -- --help
 ```
 
-### Variáveis de ambiente (Azure AI Foundry / Azure OpenAI)
-- `AZURE_OPENAI_ENDPOINT` — URL base do recurso (ex.: `https://<resource>.openai.azure.com/` ou `https://<resource>.cognitiveservices.azure.com/`, sem `/openai/...`)
-- `AZURE_OPENAI_DEPLOYMENT_NAME` — nome exato do deployment
-- `AZURE_OPENAI_API_MODE` *(opcional)* — `chat` (padrão) ou `responses` (necessário para modelos de nova geração com *tool calling* + *reasoning*)
-- `AZURE_OPENAI_API_KEY` *(opcional; sem chave usa `DefaultAzureCredential`)*
+### 2. Offline Dry-Run (No API Keys Required)
 
-Também há um visualizador interativo passo a passo da FSM em [docs/visual/fsm-visualizer.html](docs/visual/fsm-visualizer.html).
+You can exercise the complete Control Plane / Data Plane lifecycle locally using `--stub` against any clean Git repository:
+
+```bash
+# Control Plane (--state-dir) and Data Plane (--workspace) must be physically disjoint
+export WORKSPACE=/path/to/your-git-repo
+export STATE_DIR=/path/to/factory-state
+
+# 1) Interactive Spec & ADR discovery (HITL Checkpoint 1)
+dotnet run --project src/Factory.Cli -- grill \
+  --workspace "$WORKSPACE" --state-dir "$STATE_DIR" \
+  --id WI-001 --title "Add feature" --idea "Implement a new CLI option" --stub
+
+# Optional: revise Spec/ADR before approving
+dotnet run --project src/Factory.Cli -- revise-spec \
+  --workspace "$WORKSPACE" --state-dir "$STATE_DIR" \
+  --id WI-001 --feedback "Add edge-case validation" --stub
+
+# 2) Approve Spec & ADR (opens the autonomous loop)
+dotnet run --project src/Factory.Cli -- approve-spec \
+  --state-dir "$STATE_DIR" --id WI-001
+
+# 3) Run autonomous loop (Implementing -> Verifying -> Reviewing) in isolated Git worktree
+dotnet run --project src/Factory.Cli -- run \
+  --workspace "$WORKSPACE" --state-dir "$STATE_DIR" \
+  --id WI-001 --stub
+
+# 4) Inspect isolated diff & FinOps/review status (HITL Checkpoint 2)
+dotnet run --project src/Factory.Cli -- status --state-dir "$STATE_DIR" --id WI-001
+dotnet run --project src/Factory.Cli -- diff   --state-dir "$STATE_DIR" --id WI-001 --stat
+
+# 5) Deliver or iterate
+dotnet run --project src/Factory.Cli -- accept --state-dir "$STATE_DIR" --id WI-001 --merge
+# Or: request-changes --feedback "..." | resume --guidance "..." [--return-to-spec] | reject --reason "..."
+```
 
 ---
 
-## ADRs e Documentação
+## Full CLI Reference
 
-- [ADR-001: Fluxo com Dois Checkpoints Humanos e Arquitetura em Quatro Projetos (.NET)](docs/adr/001-fluxo-e-arquitetura-base.md)
-- [ADR-002: Gate Determinístico de Verificação via Processo de SO e Adaptabilidade Multi-Stack](docs/adr/002-process-build-verifier-multi-stack.md)
-- [ADR-003: Primeiro Agente Real (`NativeLlmCodingAgent`), ACI Mínima e Fronteira Multi-Backend](docs/adr/003-native-coding-agent-and-aci.md)
-- [ADR-004: `Factory.Cli` Composition Root, Control Plane vs Data Plane e Provedor Azure OpenAI](docs/adr/004-factory-cli-composition-root.md)
-- [ADR-005: `IGrillAgent` Read-Only e Comando Interativo `factory grill`](docs/adr/005-interactive-grill-agent.md)
-- [ADR-006: Melhorias de Dogfooding — `revise-spec`, `GrillAgent` Ancorado, Progresso e Fail-Fast de Endpoint](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
-- [ADR-007: Hardening Pós-Dogfooding — Fix `resume`, Responses API, `delete_file`, Spec Grounding e TUI `Spectre.Console`](docs/adr/007-dogfooding-hardening-responses-api-and-spectre-tui.md)
+| Command | Purpose |
+|---|---|
+| `grill` | Runs read-only `IGrillAgent` interview, writes grounded Spec & ADR, and moves item to `AwaitingSpecApproval`. |
+| `revise-spec` | Re-enters `IGrillAgent` with `--feedback` to refine Spec & ADR before HITL 1 approval. |
+| `init` | Registers an existing Spec & ADR directly at `AwaitingSpecApproval` (skips interactive grill). |
+| `approve-spec` | HITL Checkpoint 1 approval (`AwaitingSpecApproval -> Implementing`). |
+| `run` | Executes `Implementing -> Verifying -> Reviewing` inside an isolated Git worktree (`--stub`, `--skip-review`, `--no-worktree`, `--protect-path <glob>`, `--allow-protected-paths`, `--max-iterations`, `--timeout-seconds`, `--verify-timeout-seconds`). |
+| `status` | Shows FSM state, transition audit trail, worktree metadata, review summary, and FinOps execution ledger. |
+| `diff` | Displays tracked & untracked changes in the active worktree (or `<BaseCommitSha>..<AcceptedCommitSha>` post-accept). Supports `--stat`. |
+| `accept` | HITL Checkpoint 2 acceptance: commits worktree to `factory/<id>`, cleans ephemeral worktree, and optionally merges into source branch with `--merge`. |
+| `request-changes` | Returns an `AwaitingAcceptance` item to `Implementing` with human `--feedback` and reset attempt counter. |
+| `resume` | Resumes an `EscalatedToHuman` item with `--guidance` (or `--return-to-spec` back to HITL 1). |
+| `reject` | Transitions to terminal `Rejected` and performs zero-residue cleanup of active worktree and `factory/<id>` branch. |
+
+---
+
+## Configuration: Multi-Provider LLM Registry, FinOps & OpenTelemetry
+
+### Multi-Provider & Per-Role Routing (ADR-008)
+
+Configure a default provider via `FACTORY_LLM_*`, and optionally override any individual role (`FACTORY_GRILL_LLM_*`, `FACTORY_CODING_LLM_*`, `FACTORY_REVIEW_LLM_*`) — for example, running a local Ollama model for `Grill`, Azure OpenAI for `Coding`, and an independent OpenAI model for adversarial `Review`. Changing a role's `PROVIDER` automatically isolates its endpoint/key/model from the default provider to prevent credential leakage.
+
+| Variable | Values / Notes |
+|---|---|
+| `FACTORY_LLM_PROVIDER` | `azure-openai` \| `openai` \| `openai-compatible` |
+| `FACTORY_LLM_MODEL` | Model name or Azure deployment name |
+| `FACTORY_LLM_ENDPOINT` | Required for `azure-openai` (base URL only, no `/openai/...`) and `openai-compatible` (e.g., `http://localhost:11434/v1`); optional for `openai` |
+| `FACTORY_LLM_API_KEY` | Required for `openai`; optional for `azure-openai` (falls back to `DefaultAzureCredential`) and `openai-compatible` (local Ollama/LM Studio) |
+| `FACTORY_LLM_API_MODE` | Optional: `chat` (default) or `responses` (for reasoning models via OpenAI Responses API) |
+| `FACTORY_<ROLE>_LLM_*` | Per-role overrides for `ROLE` in `{GRILL, CODING, REVIEW}` |
+| Legacy compatibility | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_MODE`, `OPENAI_API_KEY`, `OPENAI_MODEL` |
+
+#### Example: Mixed Azure OpenAI + Ollama + Independent Reviewer
+
+```bash
+# Default provider (Azure OpenAI / Foundry using DefaultAzureCredential)
+export FACTORY_LLM_PROVIDER=azure-openai
+export FACTORY_LLM_ENDPOINT="https://<resource>.openai.azure.com/"
+export FACTORY_LLM_MODEL="gpt-5"
+export FACTORY_LLM_API_MODE="responses"
+
+# Local Ollama for interactive Grill interviews (zero token cost)
+export FACTORY_GRILL_LLM_PROVIDER=openai-compatible
+export FACTORY_GRILL_LLM_ENDPOINT="http://localhost:11434/v1"
+export FACTORY_GRILL_LLM_MODEL="qwen2.5-coder:14b"
+
+# Independent OpenAI model for adversarial Review
+export FACTORY_REVIEW_LLM_PROVIDER=openai
+export FACTORY_REVIEW_LLM_MODEL="gpt-5-mini"
+export FACTORY_REVIEW_LLM_API_KEY="your-openai-api-key"
+```
+
+### OpenTelemetry & FinOps Pricing (ADR-011)
+
+`Factory.Cli` emits correlated OpenTelemetry traces (`SoftwareFactory`, including child `factory.llm.turn` spans) and low-cardinality metrics (`factory.stage.executions`, `factory.stage.duration_ms`, `gen_ai.client.token.usage.input`, `gen_ai.client.token.usage.output`, `factory.finops.estimated_cost_usd`) without ever attaching prompts, source code, or API keys to telemetry tags.
+
+```bash
+# Optional: export traces & metrics to .NET Aspire Dashboard (or any OTLP collector)
+docker run --rm -it -d -p 18888:18888 -p 4317:18889 --name aspire-dashboard \
+  mcr.microsoft.com/dotnet/aspire-dashboard:latest
+
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4317"
+export OTEL_SERVICE_NAME="SoftwareFactory"
+
+# Optional: configure per-1M token USD pricing for immutable FinOps ledger estimates
+export FACTORY_LLM_INPUT_COST_PER_1M="1.25"
+export FACTORY_LLM_OUTPUT_COST_PER_1M="10.00"
+# Per-role pricing overrides also supported:
+# FACTORY_{GRILL|CODING|REVIEW}_LLM_{INPUT|OUTPUT}_COST_PER_1M
+```
+
+---
+
+## Engineering Standards & Quality Floor
+
+- **Build-Time Static Analysis:** `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `EnforceCodeStyleInBuild=true`, and `SonarAnalyzer.CSharp` (`S3776` cognitive complexity <= 15 enforced as a build error in `src/`).
+- **Architecture Enforcement:** `ArchitectureBoundaryTests` verifies project dependency rules, anti-`#pragma warning disable` discipline, and zero `OpenTelemetry.*` / LLM SDK leakage into restricted layers.
+- **Documentation:** See [docs/CODING-STANDARDS.md](docs/CODING-STANDARDS.md) and [AGENTS.md](AGENTS.md).
+
+---
+
+## Architecture Decision Records (ADRs)
+
+1. [ADR-001: Fluxo com Dois Portões Humanos e Arquitetura em Quatro Projetos (.NET)](docs/adr/001-fluxo-e-arquitetura-base.md)
+2. [ADR-002: Gate Determinístico de Verificação via Processo de SO e Adaptabilidade Multi-Stack](docs/adr/002-process-build-verifier-multi-stack.md)
+3. [ADR-003: Primeiro Agente Real (`NativeLlmCodingAgent`), ACI Mínima e Fronteira Multi-Backend](docs/adr/003-native-coding-agent-and-aci.md)
+4. [ADR-004: `Factory.Cli` — Composition Root, Control Plane vs Data Plane e Provedor Real de `IChatClient`](docs/adr/004-factory-cli-composition-root.md)
+5. [ADR-005: `IGrillAgent` & `factory grill` — Entrada HITL 1 na Fábrica com ACI Somente Leitura](docs/adr/005-interactive-grill-agent.md)
+6. [ADR-006: Correções de Dogfooding — `revise-spec`, `NativeGrillAgent` Ancorado, Progresso na CLI e Fail-Fast de Endpoint](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
+7. [ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, `CodingAgent` Ancorado + `delete_file`, `DiffSummary` Real e TUI `Spectre.Console`](docs/adr/007-dogfooding-hardening-responses-api-and-spectre-tui.md)
+8. [ADR-008: Registro Multi-Provedor de LLMs (`LlmChatClientRegistry`) e Roteamento por Papel](docs/adr/008-multi-provider-llm-registry-and-role-routing.md)
+9. [ADR-009: Adversarial Review Agent (`IReviewAgent`) & `WorkItemState.Reviewing`](docs/adr/009-adversarial-review-agent-and-reviewing-state.md)
+10. [ADR-010: Git Worktree Isolation & Two-Layer Protected Paths Policy](docs/adr/010-git-worktree-isolation-and-protected-paths.md)
+11. [ADR-011: OpenTelemetry Observability, FinOps Attempt Ledger & Live Iteration Meter](docs/adr/011-opentelemetry-finops-and-live-meter.md)
+
+---
+
+## License
+
+Licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE) for details.
