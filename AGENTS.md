@@ -12,3 +12,8 @@ Before editing any file in this repository:
    - `dotnet build SoftwareFactory.slnx` (**0 Warnings, 0 Errors**)
    - `dotnet test SoftwareFactory.slnx --no-build` (**100% passing**)
 6. When writing or editing an ADR, follow `docs/adr/TEMPLATE.md` and the ADR rules in `docs/CODING-STANDARDS.md` section 6.
+
+## Commit conventions
+
+- Use Conventional Commits, following the style in `git log` (e.g. `feat(core,cli): ... (ADR-0NN)`).
+- Commits must not include AI attribution trailers (Co-Authored-By, Generated with, etc.), regardless of which agent makes the commit.
