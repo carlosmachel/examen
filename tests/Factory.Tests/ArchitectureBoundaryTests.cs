@@ -536,6 +536,54 @@ public sealed class ArchitectureBoundaryTests
                 && trimmedLine.Contains('('));
     }
 
+    [Fact]
+    public void Tests_MustConstructFactoryCliAppOnlyThroughTestCliApp()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var testsDir = Path.Combine(repoRoot, "tests", "Factory.Tests");
+        Assert.True(Directory.Exists(testsDir), $"Expected Factory.Tests directory at '{testsDir}'.");
+
+        var helperPath = Path.Combine(testsDir, "TestCliApp.cs");
+        Assert.True(File.Exists(helperPath), $"Expected test helper at '{helperPath}'.");
+
+        var offenders = Directory.GetFiles(testsDir, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
+                && !string.Equals(path, helperPath, StringComparison.Ordinal))
+            .Where(path => FactoryCliAppConstructionDetector.ConstructsFactoryCliAppDirectly(File.ReadAllText(path)))
+            .Select(path => Path.GetRelativePath(repoRoot, path))
+            .ToArray();
+
+        Assert.True(
+            offenders.Length == 0,
+            $"Tests must build FactoryCliApp through TestCliApp.Create (no wall-clock progress ticks). Offenders: {string.Join(", ", offenders)}");
+    }
+
+    // Samples are compile-time concatenations so this file's own text never matches the detector.
+    [Theory]
+    [InlineData("new " + nameof(FactoryCliApp) + "()")]
+    [InlineData("new Factory.Cli." + nameof(FactoryCliApp) + "()")]
+    [InlineData("new global::Factory.Cli." + nameof(FactoryCliApp) + "(x)")]
+    [InlineData(nameof(FactoryCliApp) + " app = new();")]
+    [InlineData("Factory.Cli." + nameof(FactoryCliApp) + " app = new (x);")]
+    [InlineData("private readonly " + nameof(FactoryCliApp) + " _app = new(getEnvironmentVariable: _ => null);")]
+    [InlineData("var app = new " + nameof(FactoryCliApp) + "\n    (getEnvironmentVariable: _ => null);")]
+    public void FactoryCliAppConstructionDetector_FlagsDirectConstruction(string source)
+    {
+        Assert.True(FactoryCliAppConstructionDetector.ConstructsFactoryCliAppDirectly(source));
+    }
+
+    [Theory]
+    [InlineData("TestCliApp.Create()")]
+    [InlineData("var app = TestCliApp.Create(getEnvironmentVariable: _ => null);")]
+    [InlineData("new " + nameof(FactoryCliApp) + "Options()")]
+    [InlineData("// " + nameof(FactoryCliApp) + " is built via TestCliApp")]
+    [InlineData("public static readonly TimeSpan Interval = " + nameof(FactoryCliApp) + ".DefaultProgressInterval;")]
+    public void FactoryCliAppConstructionDetector_IgnoresHelperUsageAndLookalikes(string source)
+    {
+        Assert.False(FactoryCliAppConstructionDetector.ConstructsFactoryCliAppDirectly(source));
+    }
+
     private static string? ReadEditorConfigSetting(string editorConfigPath, string sectionHeader, string key)
     {
         string? currentSection = null;

@@ -369,7 +369,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         };
 
         var createdClients = new List<(LlmProviderOptions Options, TrackingDisposableChatClient Client)>();
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var val) ? val : null,
             chatClientFactory: options =>
             {
@@ -424,7 +424,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         };
 
         var createdRoles = new List<FactoryAgentRole>();
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var val) ? val : null,
             chatClientFactory: options =>
             {

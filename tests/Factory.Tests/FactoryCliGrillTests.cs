@@ -41,7 +41,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     public async Task Grill_WithStub_CompletesFullAdr001Lifecycle_GrillApproveRunAccept()
     {
         CreateMinimalDotNetTestProject(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         // 1. Interactive grill --stub (1 round of questions -> human answers -> ReadyToDraft)
         var (grillCode, grillOut, grillErr) = await InvokeAsync(
@@ -124,7 +124,7 @@ public sealed class FactoryCliGrillTests : IDisposable
                 """)))
         ]);
 
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
             chatClientFactory: _ => fakeClient);
 
@@ -151,7 +151,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [InlineData("")]
     public async Task Grill_CancelOrEof_WritesNoWorkspaceFilesAndNoState(string stdinInput)
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         var (code, stdout, _) = await InvokeAsync(
             app,
@@ -174,7 +174,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [Fact]
     public async Task Grill_DoneCommand_ForcesFinalizationAndWritesArtifacts()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         var (code, stdout, stderr) = await InvokeAsync(
             app,
@@ -231,7 +231,7 @@ public sealed class FactoryCliGrillTests : IDisposable
             }
         ]);
 
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
             chatClientFactory: _ => fakeClient);
 
@@ -264,7 +264,7 @@ public sealed class FactoryCliGrillTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
         await File.WriteAllTextAsync(specPath, "original spec");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         var withoutForce = await InvokeAsync(
             app,
@@ -305,7 +305,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [Fact]
     public async Task Grill_RejectsControlDataPlaneViolation_DuplicateId_AndMissingAzureEnvVars()
     {
-        var app = new FactoryCliApp(getEnvironmentVariable: _ => null);
+        var app = TestCliApp.Create(getEnvironmentVariable: _ => null);
 
         // 1. Control/Data Plane violation
         var overlap = await InvokeAsync(
@@ -364,7 +364,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [Fact]
     public async Task ReviseSpec_WithStub_TransitionsThroughDraftBackToAwaitingSpecApproval_AndUpdatesFilesAtomically()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         var grill = await InvokeAsync(
             app,
@@ -424,7 +424,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [Fact]
     public async Task ReviseSpec_Cancel_PreservesOriginalWorkspaceFilesAndState()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
             app,
@@ -467,7 +467,7 @@ public sealed class FactoryCliGrillTests : IDisposable
     [Fact]
     public async Task ReviseSpec_RejectsInvalidState_ControlDataPlaneOverlap_AndPathTraversalSpecPath()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
             app,
@@ -572,7 +572,7 @@ public sealed class FactoryCliGrillTests : IDisposable
             }
         ]);
 
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
             chatClientFactory: _ => delayedClient,
             progressInterval: TimeSpan.FromMilliseconds(35));

@@ -42,7 +42,7 @@ public sealed class FactoryCliTests : IDisposable
     [Fact]
     public async Task Cli_RejectsStateDirEqualOrInsideWorkspace_AndWorkspaceInsideStateDir()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         // 1. Same directory
         var (codeEqual, _, errEqual) = await InvokeAsync(
@@ -92,7 +92,7 @@ public sealed class FactoryCliTests : IDisposable
     public async Task Cli_EndToEndFlow_WithStub_PersistsStateAndLogsInStateDir_AndLeavesWorkspaceClean()
     {
         CreateMinimalDotNetTestProject(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         // init (HITL 1)
         var (initCode, initOut, initErr) = await InvokeAsync(
@@ -211,7 +211,7 @@ public sealed class FactoryCliTests : IDisposable
                 """{"summary":"Verified Broken.cs fix.","findings":[]}""")))
         ]);
 
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.TryGetValue(key, out var v) ? v : null,
             chatClientFactory: options =>
             {
@@ -252,7 +252,7 @@ public sealed class FactoryCliTests : IDisposable
     [Fact]
     public async Task Cli_Run_WithoutStubAndMissingAzureEnvVars_ReturnsConfigurationError()
     {
-        var app = new FactoryCliApp(getEnvironmentVariable: _ => null);
+        var app = TestCliApp.Create(getEnvironmentVariable: _ => null);
 
         Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
             app,
@@ -276,7 +276,7 @@ public sealed class FactoryCliTests : IDisposable
     [Fact]
     public async Task Cli_RequestChanges_Resume_Reject_AndInvalidTransition_WorkDeterministically()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
         var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
 
         // 1. request-changes from AwaitingAcceptance
@@ -384,7 +384,7 @@ public sealed class FactoryCliTests : IDisposable
             AzureOpenAiChatClientFactory.Create(new AzureOpenAiOptions(invalidEndpoint, "gpt-5-mini", "fake-key")));
         Assert.Contains("base URL", factoryEx.Message, StringComparison.OrdinalIgnoreCase);
 
-        var app = new FactoryCliApp(getEnvironmentVariable: key => key switch
+        var app = TestCliApp.Create(getEnvironmentVariable: key => key switch
         {
             AzureOpenAiOptions.EndpointEnvVar => invalidEndpoint,
             AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-5-mini",
@@ -457,7 +457,7 @@ public sealed class FactoryCliTests : IDisposable
             _ => null
         }));
 
-        var app = new FactoryCliApp(getEnvironmentVariable: key => key switch
+        var app = TestCliApp.Create(getEnvironmentVariable: key => key switch
         {
             AzureOpenAiOptions.EndpointEnvVar => "https://my-resource.openai.azure.com/",
             AzureOpenAiOptions.DeploymentNameEnvVar => "gpt-6-astra",
@@ -565,7 +565,7 @@ public sealed class FactoryCliTests : IDisposable
     [Fact]
     public async Task Cli_Init_DuplicateWorkItemId_ReturnsDomainStateError()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         var first = await InvokeAsync(
             app,
@@ -587,7 +587,7 @@ public sealed class FactoryCliTests : IDisposable
     [Fact]
     public async Task Cli_Run_OnNonGitWorkspaceWithoutNoWorktreeFlag_FailsFastWithActionableError()
     {
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeAsync(
             app,

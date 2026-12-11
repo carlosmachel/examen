@@ -301,7 +301,7 @@ public sealed class LlmProviderRegistryTests : IDisposable
             ["FACTORY_CODING_LLM_API_MODE"] = "responses"
         };
 
-        var app = new FactoryCliApp(
+        var app = TestCliApp.Create(
             getEnvironmentVariable: key => env.GetValueOrDefault(key),
             chatClientFactory: options =>
             {
@@ -379,7 +379,7 @@ public sealed class LlmProviderRegistryTests : IDisposable
             ["FACTORY_LLM_MODEL"] = "model-x"
         };
 
-        var app = new FactoryCliApp(getEnvironmentVariable: key => env.GetValueOrDefault(key));
+        var app = TestCliApp.Create(getEnvironmentVariable: key => env.GetValueOrDefault(key));
 
         var (code, _, stderr) = await InvokeAsync(
             app,

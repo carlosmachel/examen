@@ -559,7 +559,7 @@ public sealed class ObservabilityAndFinOpsTests : IDisposable
             FactoryTelemetryHost.StartIfConfigured(key => key == FactoryTelemetryHost.OtlpEndpointEnvVar ? "not-a-uri" : null));
 
         // End-to-end CLI grill (stub) + status verifies Grill stage telemetry is persisted and displayed.
-        var app = new FactoryCliApp(getEnvironmentVariable: _ => null);
+        var app = TestCliApp.Create(getEnvironmentVariable: _ => null);
         using var cliOut = new StringWriter(CultureInfo.InvariantCulture);
         using var cliErr = new StringWriter(CultureInfo.InvariantCulture);
         using var cliIn = new StringReader("answer 1\n/done\n");

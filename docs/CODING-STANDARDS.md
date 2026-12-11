@@ -26,6 +26,7 @@ This repository follows a Clean Room C# / .NET 10 architecture enforced both by 
 ## 5. Testing
 - All tests in `tests/Factory.Tests` must be deterministic and offline (no live API keys or network calls; use `ScriptedFakeChatClient`, `--stub`, and temp workspaces cleaned up in `Dispose`).
 - Every bug fix requires a regression test proving the failure mode stays fixed.
+- Tests never depend on wall-clock timing. CLI tests build `FactoryCliApp` only through the test helper (`tests/Factory.Tests/TestCliApp.cs`), which disables progress ticks.
 - Before considering any change done, `dotnet build SoftwareFactory.slnx` (0 warnings, 0 errors) and `dotnet test SoftwareFactory.slnx --no-build` must both pass completely.
 
 ## 6. Architecture Decision Records

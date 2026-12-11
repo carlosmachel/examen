@@ -205,7 +205,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         await File.WriteAllTextAsync(specPath, "# Spec WI-1\nDeliver isolated feature.\n");
         await File.WriteAllTextAsync(adrPath, "# ADR WI-1\nUse isolated git worktree.\n");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
@@ -283,7 +283,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         // Dirty unrelated source file
         await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "UnrelatedDirty.cs"), "// dirty\n");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
             "--id", "WI-DIRTY", "--title", "Dirty repo",
@@ -304,7 +304,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
     public async Task GitWorktree_Reject_RemovesWorktreeDirectoryAndDeletesBranchCompletely()
     {
         InitializeGitDotNetRepo(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
@@ -417,7 +417,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
     public async Task Cli_Run_OnAwaitingSpecApproval_DoesNotCreateWorktreeOrBranch_AndReturnsSuccess()
     {
         InitializeGitDotNetRepo(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
@@ -445,7 +445,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
     public async Task Cli_Run_OnAlreadyAcceptedWorkItem_ReturnsSuccessWithoutBranchCollisionError()
     {
         InitializeGitDotNetRepo(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
@@ -476,7 +476,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
     public async Task Cli_Diff_ShowsTrackedAndUntrackedWorktreeChanges_AndStatMode()
     {
         InitializeGitDotNetRepo(_workspaceRoot);
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
 
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
@@ -551,7 +551,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         await File.WriteAllTextAsync(specPath, "# Spec Merge 1\nDeliver feature cleanly.\n");
         await File.WriteAllTextAsync(adrPath, "# ADR Merge 1\nUse fast merge.\n");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
             "--id", "WI-MERGE-1", "--title", "Merge cleanly",
@@ -603,7 +603,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         await File.WriteAllTextAsync(specPath, "# Spec v1\n");
         await File.WriteAllTextAsync(adrPath, "# ADR v1\n");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
             "--id", "WI-HUMAN-EDIT", "--title", "Human modified spec",
@@ -642,7 +642,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         await File.WriteAllTextAsync(specPath, "# Spec Reject Clean\n");
         await File.WriteAllTextAsync(adrPath, "# ADR Reject Clean\n");
 
-        var app = new FactoryCliApp();
+        var app = TestCliApp.Create();
         Assert.Equal(CliExitCodes.Success, (await InvokeCliAsync(
             app, "init", "--workspace", _workspaceRoot, "--state-dir", _stateDir,
             "--id", "WI-REJ-CLEAN", "--title", "Reject cleans spec and adr",
