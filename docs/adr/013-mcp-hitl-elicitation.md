@@ -11,7 +11,7 @@ ADR-012 protects the human-decision tools of `Factory.Mcp` with a `humanApproval
 1. **Both values are filled in by the LLM itself.** The MCP client builds tool arguments from model output. A confused model, or one steered by prompt injection coming from the target repository, can send `humanApprovalConfirmed: true` and `actor: "carlos"` without any human having seen anything. The ADR-012 guard stops a well-behaved client that forgot to ask; it does not prove a human was involved.
 2. **The autonomy ceiling can be bypassed.** `factory_resume` and `factory_request_changes` reset `AttemptCount` (`WorkItemContext.ResumeFromEscalation` and `RequestChanges`). An autonomous client can loop `run` → `EscalatedToHuman` → `resume` → `run` indefinitely and defeat `MaxAttempts = 3` (Bounded Autonomy, ADR-001), with unbounded token cost. The immediate fix (require `humanApprovalConfirmed` on these two tools as well) lands in ADR-012, but it inherits problem 1.
 
-The MCP protocol has a primitive built for this: **elicitation**. During a tool call, the server sends `elicitation/create` to the client. The **host** (Claude Code, VS Code) shows a form directly to the user and returns `accept`, `decline` or `cancel`. The answer never goes through the model. The official C# SDK (`ModelContextProtocol` 2.4.1, already in use) exposes `McpServer.ElicitAsync`, `ClientCapabilities.Elicitation` (`form` and `url` modes) and, on the client side, `McpClientHandlers.ElicitationHandler` for tests.
+The MCP protocol has a primitive built for this: **elicitation**, still part of the current revision (`2026-07-28`) in both `form` and `url` modes. During a tool call, the server asks the client for user input: up to `2025-11-25` as a server-to-client `elicitation/create` request; from `2026-07-28` through Multi Round-Trip Requests (MRTR, SEP-2322), where `tools/call` returns an `InputRequiredResult` and the client retries the call with `inputResponses` and the echoed `requestState`. The **host** (Claude Code, VS Code) shows a form directly to the user and returns `accept`, `decline` or `cancel`. The answer never goes through the model. The official C# SDK (`ModelContextProtocol` 2.4.1, already in use) supports both protocol eras: `McpServer.ElicitAsync` sends a legacy request or, when MRTR is negotiated (`McpServer.IsMrtrSupported`), suspends the handler and returns an `InputRequiredResult`, resuming it on the client's retry. It also exposes `ClientCapabilities.Elicitation` (`form` and `url`) and, on the client side, `McpClientHandlers.ElicitationHandler` for tests.
 
 ## Decision
 
@@ -23,10 +23,11 @@ The MCP protocol has a primitive built for this: **elicitation**. During a tool 
 - Before any FSM mutation (or, for `factory_smoke_test`, before starting the process), the tool calls `ElicitAsync` with a message that states **exactly** what is about to happen: work item, transition (`From -> To`) and the relevant side effect (e.g. `accept` with `merge: true` merges into `<branch>`; `reject` deletes the worktree and the `factory/<id>` branch; `resume` and `request_changes` reset the attempt counter; `smoke_test` shows the executable, arguments, working directory and timeout).
 - The form requests two fields: `decision` (enum `approve` | `deny`) and `actor` (string, `minLength = 1`).
 - The tool proceeds only with `Action = accept`, `decision = approve` and a non-empty `actor`. `decline`, `cancel`, `deny`, timeout or transport error must fail with `McpException` **without mutating the FSM** (and, for `factory_smoke_test`, without starting any process).
+- **Re-validate after the answer (TOCTOU):** between the question and the answer the work item may have changed (another client, the CLI). After an approved answer, the tool must reload the work item and proceed only if its state and transition history are the ones shown in the form; otherwise it fails without mutating.
 - The audited `actor` comes **from the form**, never from the tool arguments. It keeps the `mcp:` prefix (ADR-012), and the transition reason records the confirmation method (`HITL via elicitation`).
 
 ### 3. Clients without elicitation support: fail closed by default
-- The server reads `ClientCapabilities.Elicitation.Form` from the session.
+- The server checks form-mode elicitation support through the SDK's client capabilities for the current request (declared once at `initialize` up to `2025-11-25`; carried in each request's `_meta` from `2026-07-28`). It must never send an elicitation the client did not declare.
 - Default mode `FACTORY_MCP_HITL_MODE=elicitation`: if the client does not support elicitation, the six tools must fail with a message pointing the human to a client with support or to `Factory.Cli`. No human decision is ever taken on the model's word.
 - Mode `FACTORY_MCP_HITL_MODE=confirmation-flag` (explicit opt-in): falls back to the ADR-012 `humanApprovalConfirmed` guard, now on all six tools. The transition reason records `HITL via confirmation-flag`, so the audit trail distinguishes the two guarantees.
 - The variable is read **once at server startup**. It lives in the MCP server configuration on the client side (a file owned by the human), out of reach of tool arguments. An unknown value must fail startup.
@@ -34,7 +35,12 @@ The MCP protocol has a primitive built for this: **elicitation**. During a tool 
 ### 4. `url` mode (out-of-band): rejected for now
 `url` elicitation sends the human to a page outside the host, which would protect even against a compromised host. It would require an HTTP listener in a local `stdio` server, with its own authentication and lifecycle. Deferred to a future ADR if `Factory.Mcp` gains an HTTP transport.
 
-### 5. Boundaries
+### 5. Protocol revisions and `requestState`
+- Elicitation goes only through `McpServer.ElicitAsync`, so the SDK handles both eras (legacy request and MRTR). No hand-written `InputRequiredResult`.
+- Under MRTR, `requestState` is **attacker-controlled input** (spec, MRTR server requirements). The confirmation must never be derived from it. With the SDK's in-process continuation (single `stdio` process) the decision lives in the suspended handler, not in the echoed state.
+- If `Factory.Mcp` ever encodes its own `requestState` (e.g. a stateless HTTP transport), that state must be integrity-protected (HMAC or AEAD), bound to the work item, tool and transition, carry a short TTL, and be consumed at most once server-side. That change requires a new ADR.
+
+### 6. Boundaries
 - Elicitation is a transport detail: it lives only in `src/Factory.Mcp` (e.g. `McpHumanConfirmation`). `Factory.Orchestrator.Application`, `Factory.Core` and `Factory.Cli` do not change.
 - `ArchitectureBoundaryTests` keeps forbidding `ModelContextProtocol` outside `Factory.Mcp`.
 
@@ -46,7 +52,7 @@ The MCP protocol has a primitive built for this: **elicitation**. During a tool 
   - The audit trail records how each human decision was confirmed.
 - **Trade-offs and limits:**
   - A host that answers `accept` automatically (a custom client or script) still bypasses the control. The threat model trusts the host the human chose and configured, not the model.
-  - Uneven client support: Claude Code and VS Code (1.102+) support elicitation; Gemini CLI / Antigravity support is **unverified**. With fail-closed, users of a client without support decide through `Factory.Cli`, or turn on `confirmation-flag` knowing what they give up.
+  - Uneven client support: Claude Code and VS Code (1.102+) support elicitation; Antigravity (agy) is assumed to support it (operator's decision, 2026-12-11) and is confirmed during dogfooding. With fail-closed, users of a client without support decide through `Factory.Cli`, or turn on `confirmation-flag` knowing what they give up.
   - Every human decision gains one extra UI step (the form). This is the intended cost.
 
 ## Verification Criteria
@@ -59,6 +65,8 @@ The MCP protocol has a primitive built for this: **elicitation**. During a tool 
    - `confirmation-flag` mode: missing or `false` `humanApprovalConfirmed` → error and unchanged FSM on all six tools; `true` → transition with reason `HITL via confirmation-flag`.
    - Unknown `FACTORY_MCP_HITL_MODE` value → server startup fails.
    - The form message contains the work item, the transition and the tool's side effect.
+   - Both protocol eras: the approve and decline paths pass with a client negotiating `2025-11-25` (legacy `elicitation/create`) and with a client negotiating `2026-07-28` (MRTR `InputRequiredResult` + retry).
+   - TOCTOU: if the work item changes between the question and the approved answer, the tool fails and does not mutate the FSM.
    - `factory_smoke_test` declined or denied → no process is started (no log file created under `--state-dir/logs`).
    - Bypass regression: a client with no human (a handler that always declines) cannot leave `EscalatedToHuman` nor reset `AttemptCount`.
 3. `ArchitectureBoundaryTests`: existing prohibitions unchanged (additions only).
