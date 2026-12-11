@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Factory.Core.Domain;
 using Factory.Core.Ports;
+using Factory.Core.Security;
 using Factory.Infrastructure.Security;
 
 namespace Factory.Infrastructure.Verification;
@@ -175,6 +176,17 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         }
     }
 
+    // Child processes run LLM-written code (dotnet test, factory_smoke_test), so they must never
+    // inherit provider API keys or other credentials from the Factory process environment.
+    private static void RemoveSecretVariables(IDictionary<string, string?> environment)
+    {
+        var secretNames = environment.Keys.Where(SecretEnvironmentPolicy.IsSecret).ToArray();
+        foreach (var name in secretNames)
+        {
+            environment.Remove(name);
+        }
+    }
+
     private static Process? TryStartProcess(ResolvedStepExecution execution, out string? failureReason)
     {
         var startInfo = new ProcessStartInfo
@@ -191,6 +203,8 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         {
             startInfo.ArgumentList.Add(argument);
         }
+
+        RemoveSecretVariables(startInfo.Environment);
 
         var process = new Process { StartInfo = startInfo };
         try

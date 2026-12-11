@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Factory.Core.Security;
 
 namespace Factory.Agents.Providers;
 
@@ -14,10 +15,10 @@ public sealed record LlmProviderOptions(
     public const string ProviderEnvVar = "FACTORY_LLM_PROVIDER";
     public const string EndpointEnvVar = "FACTORY_LLM_ENDPOINT";
     public const string ModelEnvVar = "FACTORY_LLM_MODEL";
-    public const string ApiKeyEnvVar = "FACTORY_LLM_API_KEY";
+    public const string ApiKeyEnvVar = SecretEnvironmentPolicy.FactoryLlmApiKeyEnvVar;
     public const string ApiModeEnvVar = "FACTORY_LLM_API_MODE";
 
-    public const string OpenAiApiKeyEnvVar = "OPENAI_API_KEY";
+    public const string OpenAiApiKeyEnvVar = SecretEnvironmentPolicy.OpenAiApiKeyEnvVar;
     public const string OpenAiModelEnvVar = "OPENAI_MODEL";
     public const string OpenAiEndpointEnvVar = "OPENAI_ENDPOINT";
 

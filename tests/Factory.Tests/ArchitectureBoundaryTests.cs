@@ -2,6 +2,7 @@ using Factory.Agents.Stubs;
 using Factory.Cli;
 using Factory.Core.Domain;
 using Factory.Infrastructure.Security;
+using Factory.Mcp;
 using Factory.Orchestrator.Engine;
 
 namespace Factory.Tests;
@@ -95,6 +96,241 @@ public sealed class ArchitectureBoundaryTests
         }
     }
 
+    // ADR-001/ADR-012: Factory.Orchestrator = composition point (Application/) + pure engine (Engine/).
+    // The assembly legitimately references Infrastructure/Agents for Application/, so the Engine
+    // boundary can only be enforced at source level: an allowlist of using directives plus a scan
+    // for fully-qualified forbidden namespaces.
+    [Fact]
+    public void OrchestratorEngine_SourceMustDependOnlyOnFactoryCoreAndBcl()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var orchestratorDir = Path.Combine(repoRoot, "src", "Factory.Orchestrator");
+        var engineDir = Path.Combine(orchestratorDir, "Engine");
+        Assert.True(Directory.Exists(engineDir), $"Expected Factory.Orchestrator/Engine directory at '{engineDir}'.");
+
+        var engineFiles = GetSourceFiles(engineDir);
+        Assert.NotEmpty(engineFiles);
+        Assert.Contains(engineFiles, static path => path.EndsWith("WorkflowEngine.cs", StringComparison.Ordinal));
+
+        var violations = new List<string>();
+        foreach (var file in engineFiles)
+        {
+            CollectEngineSourceViolations(repoRoot, file, violations);
+        }
+
+        // Global usings anywhere in the project (or <Using> items in the csproj) leak into Engine files silently.
+        foreach (var file in GetSourceFiles(orchestratorDir))
+        {
+            CollectGlobalUsingViolations(repoRoot, file, violations);
+        }
+
+        CollectProjectUsingItemViolations(Path.Combine(orchestratorDir, "Factory.Orchestrator.csproj"), violations);
+
+        Assert.True(
+            violations.Count == 0,
+            "Factory.Orchestrator.Engine must depend only on Factory.Core and the BCL:" + Environment.NewLine
+            + string.Join(Environment.NewLine, violations));
+    }
+
+    // ADR-012: under the MCP stdio transport, stdout carries only JSON-RPC frames. Any code that can be
+    // loaded in the Factory.Mcp process must therefore never write to stdout. Factory.Cli and the
+    // Factory.Orchestrator walkthrough Program.cs are excluded: they never run inside the MCP server.
+    [Fact]
+    public void McpProcessCode_MustNeverWriteToStdout()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string[] scannedProjects =
+        [
+            "Factory.Mcp",
+            "Factory.Orchestrator",
+            "Factory.Infrastructure",
+            "Factory.Agents",
+            "Factory.Core"
+        ];
+        var excludedFiles = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "src/Factory.Orchestrator/Program.cs"
+        };
+
+        var violations = new List<string>();
+        var scannedFileCount = 0;
+        foreach (var project in scannedProjects)
+        {
+            var projectDir = Path.Combine(repoRoot, "src", project);
+            Assert.True(Directory.Exists(projectDir), $"Expected project directory at '{projectDir}'.");
+
+            foreach (var file in GetSourceFiles(projectDir))
+            {
+                var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+                if (excludedFiles.Contains(relativePath))
+                {
+                    continue;
+                }
+
+                scannedFileCount++;
+                CollectStdoutWriteViolations(relativePath, file, violations);
+            }
+        }
+
+        Assert.True(scannedFileCount > 0, "Expected to scan source files for stdout writes.");
+        Assert.True(
+            violations.Count == 0,
+            "Code loaded in the Factory.Mcp process must never write to stdout (MCP stdio JSON-RPC channel):"
+            + Environment.NewLine + string.Join(Environment.NewLine, violations));
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex StdoutWritePattern = new(
+        @"(?<![\w.])(?:global::)?(?:System\s*\.\s*)?Console\s*\.\s*(?:WriteLine|Write|Out|OpenStandardOutput|SetOut)\b"
+        + @"|\busing\s+static\s+(?:global::)?System\s*\.\s*Console\s*;",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    private static void CollectStdoutWriteViolations(string relativePath, string file, List<string> violations)
+    {
+        var lines = File.ReadAllLines(file);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith('*'))
+            {
+                continue;
+            }
+
+            var match = StdoutWritePattern.Match(trimmed);
+            if (match.Success)
+            {
+                violations.Add($"{relativePath}:{i + 1}: forbidden stdout access '{match.Value}' ({trimmed}).");
+            }
+        }
+    }
+
+    private static readonly string[] ForbiddenEngineNamespaceTokens =
+    [
+        "Factory.Infrastructure",
+        "Factory.Agents",
+        "Factory.Orchestrator.Application",
+        "Factory.Cli",
+        "Factory.Mcp",
+        "Microsoft.Extensions.AI",
+        "Microsoft.Agents",
+        "ModelContextProtocol",
+        "Spectre.Console",
+        "OpenAI",
+        "Azure.AI",
+        "Azure.Identity",
+        "Anthropic"
+    ];
+
+    private static readonly System.Text.RegularExpressions.Regex UsingDirectivePattern = new(
+        @"^(?:global\s+)?using\s+(?:static\s+)?(?:@?\w+\s*=\s*)?(?<target>[A-Za-z_@][\w\.]*)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    private static string[] GetSourceFiles(string directory) =>
+        Directory.GetFiles(directory, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
+
+    private static void CollectEngineSourceViolations(string repoRoot, string file, List<string> violations)
+    {
+        var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+        var lines = File.ReadAllLines(file);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (TryGetUsingDirectiveTarget(trimmed, out var target) && !IsAllowedEngineNamespace(target))
+            {
+                violations.Add($"{relativePath}:{i + 1}: using directive '{trimmed}' is outside Factory.Core/BCL.");
+            }
+
+            foreach (var token in ForbiddenEngineNamespaceTokens.Where(token => ContainsNamespaceToken(trimmed, token)))
+            {
+                violations.Add($"{relativePath}:{i + 1}: forbidden reference to '{token}' ({trimmed}).");
+            }
+        }
+    }
+
+    private static void CollectGlobalUsingViolations(string repoRoot, string file, List<string> violations)
+    {
+        var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+        var lines = File.ReadAllLines(file);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("global ", StringComparison.Ordinal)
+                && TryGetUsingDirectiveTarget(trimmed, out var target)
+                && !IsAllowedEngineNamespace(target))
+            {
+                violations.Add($"{relativePath}:{i + 1}: global using '{trimmed}' leaks a non-Core namespace into Engine.");
+            }
+        }
+    }
+
+    private static void CollectProjectUsingItemViolations(string csprojPath, List<string> violations)
+    {
+        Assert.True(File.Exists(csprojPath), $"Expected project file at '{csprojPath}'.");
+        var project = System.Xml.Linq.XDocument.Load(csprojPath);
+        var usingItems = project.Descendants()
+            .Where(static element => element.Name.LocalName == "Using")
+            .Select(static element => element.Attribute("Include")?.Value ?? string.Empty);
+
+        foreach (var include in usingItems.Where(static include => !IsAllowedEngineNamespace(include)))
+        {
+            violations.Add($"Factory.Orchestrator.csproj: <Using Include=\"{include}\" /> leaks a non-Core namespace into Engine.");
+        }
+    }
+
+    private static bool TryGetUsingDirectiveTarget(string trimmedLine, out string target)
+    {
+        var match = UsingDirectivePattern.Match(trimmedLine);
+        // Requiring ';' right after the name excludes using statements such as 'using var x = ...;' or 'using (...)'.
+        if (!match.Success || !trimmedLine[(match.Index + match.Length)..].TrimStart().StartsWith(';'))
+        {
+            target = string.Empty;
+            return false;
+        }
+
+        target = match.Groups["target"].Value.TrimStart('@');
+        return true;
+    }
+
+    private static bool IsAllowedEngineNamespace(string target) =>
+        IsNamespaceOrChild(target, "System")
+        || IsNamespaceOrChild(target, "Factory.Core")
+        || IsNamespaceOrChild(target, "Factory.Orchestrator.Engine");
+
+    private static bool IsNamespaceOrChild(string target, string root) =>
+        string.Equals(target, root, StringComparison.Ordinal)
+        || target.StartsWith(root + ".", StringComparison.Ordinal);
+
+    private static bool ContainsNamespaceToken(string line, string token)
+    {
+        var index = line.IndexOf(token, StringComparison.Ordinal);
+        while (index >= 0)
+        {
+            var startsAtBoundary = index == 0 || !IsIdentifierChar(line[index - 1]);
+            var end = index + token.Length;
+            var endsAtBoundary = end == line.Length || !IsIdentifierChar(line[end]);
+            if (startsAtBoundary && endsAtBoundary)
+            {
+                return true;
+            }
+
+            index = line.IndexOf(token, index + 1, StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
+    private static bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
     [Fact]
     public void InternalProjects_MustNotReferenceFactoryCli_AndCliMustNotReferenceLlmProviderSdksDirectly()
     {
@@ -110,18 +346,37 @@ public sealed class ArchitectureBoundaryTests
         {
             var refs = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
             Assert.DoesNotContain("Factory.Cli", refs);
+            Assert.DoesNotContain("Factory.Mcp", refs);
             Assert.DoesNotContain(
                 refs,
                 name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(
                 refs,
                 name => name.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(
+                refs,
+                name => name.StartsWith("ModelContextProtocol", StringComparison.OrdinalIgnoreCase));
         }
 
         var cliRefs = typeof(FactoryCliApp).Assembly
             .GetReferencedAssemblies()
             .Select(a => a.Name ?? string.Empty)
             .ToArray();
+
+        Assert.DoesNotContain("Factory.Mcp", cliRefs);
+        Assert.DoesNotContain(
+            cliRefs,
+            name => name.StartsWith("ModelContextProtocol", StringComparison.OrdinalIgnoreCase));
+
+        var mcpRefs = typeof(FactoryMcpHostBuilder).Assembly
+            .GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .ToArray();
+
+        Assert.DoesNotContain("Factory.Cli", mcpRefs);
+        Assert.DoesNotContain(
+            mcpRefs,
+            name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
 
         string[] forbiddenCliProviderSdks =
         [
@@ -135,6 +390,9 @@ public sealed class ArchitectureBoundaryTests
         {
             Assert.DoesNotContain(
                 cliRefs,
+                name => name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(
+                mcpRefs,
                 name => name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
         }
 

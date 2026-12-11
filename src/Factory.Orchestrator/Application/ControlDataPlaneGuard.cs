@@ -1,4 +1,8 @@
-namespace Factory.Cli;
+using Factory.Core.Domain;
+using Factory.Infrastructure.Security;
+using Factory.Infrastructure.Verification;
+
+namespace Factory.Orchestrator.Application;
 
 public sealed record ControlDataPlanePaths(
     string WorkspaceRoot,
@@ -15,6 +19,22 @@ public sealed record ControlPlaneOnlyPaths(
 public sealed class ControlDataPlaneViolationException : InvalidOperationException
 {
     public ControlDataPlaneViolationException(string message)
+        : base(message)
+    {
+    }
+}
+
+public sealed class DuplicateWorkItemException : InvalidOperationException
+{
+    public DuplicateWorkItemException(string message)
+        : base(message)
+    {
+    }
+}
+
+public sealed class FactoryInputValidationException : InvalidOperationException
+{
+    public FactoryInputValidationException(string message)
         : base(message)
     {
     }
@@ -53,6 +73,56 @@ public static class ControlDataPlaneGuard
             WorkItemsDirectory: Path.Combine(normalizedState, "work-items"),
             LogsDirectory: Path.Combine(normalizedState, "logs"),
             WorktreesDirectory: Path.Combine(normalizedState, "worktrees"));
+    }
+
+    public static ControlDataPlanePaths ValidateAndResolveExistingWorkspace(string workspacePath, string stateDirPath)
+    {
+        var planes = ValidateAndResolve(workspacePath, stateDirPath);
+        if (!Directory.Exists(planes.WorkspaceRoot))
+        {
+            throw new FactoryInputValidationException($"Workspace directory does not exist: '{planes.WorkspaceRoot}'.");
+        }
+
+        return planes;
+    }
+
+    public static IReadOnlyList<VerificationTarget> ParseVerificationTargets(
+        IReadOnlyList<string>? rawTargets,
+        SafePathGuard workspaceGuard)
+    {
+        ArgumentNullException.ThrowIfNull(workspaceGuard);
+
+        if (rawTargets is null || rawTargets.Count == 0)
+        {
+            return [new VerificationTarget(DotNetVerificationAdapter.StackId, ".")];
+        }
+
+        var targets = new List<VerificationTarget>(rawTargets.Count);
+        foreach (var raw in rawTargets)
+        {
+            targets.Add(ParseSingleTarget(raw, workspaceGuard));
+        }
+
+        return targets;
+    }
+
+    private static VerificationTarget ParseSingleTarget(string raw, SafePathGuard workspaceGuard)
+    {
+        var parts = (raw ?? string.Empty).Split(':', StringSplitOptions.None);
+        if (parts.Length is < 2 or > 3
+            || string.IsNullOrWhiteSpace(parts[0])
+            || string.IsNullOrWhiteSpace(parts[1]))
+        {
+            throw new FactoryInputValidationException(
+                $"Invalid --target format '{raw}'. Expected '<stack>:<relativeDir>' or '<stack>:<relativeDir>:<label>' (e.g. 'dotnet:.').");
+        }
+
+        var stack = parts[0].Trim();
+        var relDir = parts[1].Trim();
+        var label = parts.Length == 3 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2].Trim() : null;
+
+        _ = workspaceGuard.ResolveDirectory(relDir);
+        return new VerificationTarget(stack, relDir, Label: label);
     }
 
     private static string NormalizeNonEmptyPath(string path, string optionName)

@@ -8,6 +8,7 @@ using Factory.Core.Ports;
 using Factory.Core.Telemetry;
 using Factory.Infrastructure.Persistence;
 using Factory.Infrastructure.Security;
+using Factory.Orchestrator.Application;
 using Microsoft.Extensions.AI;
 
 namespace Factory.Cli.Commands;

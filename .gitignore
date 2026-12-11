@@ -485,3 +485,6 @@ $RECYCLE.BIN/
 .factory/
 .local/
 .nuget/
+
+# Stray dotnet artifacts created when HOME pointed at the repo
+Library/

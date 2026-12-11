@@ -2,9 +2,9 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/)
-[![Tests](https://img.shields.io/badge/xUnit_Tests-154%2F154_passing-brightgreen.svg)](#quickstart-net-10)
+[![Tests](https://img.shields.io/badge/xUnit_Tests-188%2F188_passing-brightgreen.svg)](#quickstart-net-10)
 [![Warnings](https://img.shields.io/badge/Build_Warnings-0-brightgreen.svg)](#engineering-standards--quality-floor)
-[![ADRs](https://img.shields.io/badge/ADRs-11_Accepted_(ADR--001..011)-informational.svg)](#architecture-decision-records-adrs)
+[![ADRs](https://img.shields.io/badge/ADRs-12_Accepted_(ADR--001..012)-informational.svg)](#architecture-decision-records-adrs)
 
 A clean-room, deterministic **Software Factory** written in **C# / .NET 10** (`SoftwareFactory.slnx`) built around a strict **Finite State Machine (FSM)**, **two Human-in-the-Loop (HITL) approval checkpoints**, bounded autonomous retries (`MaxAttempts = 3`), **adversarial read-only code review**, **Git worktree isolation with two-layer protected-path defense**, **multi-provider per-role LLM routing**, and **OpenTelemetry + FinOps observability**.
 
@@ -109,13 +109,13 @@ There is also a standalone interactive FSM visualizer in [docs/visual/fsm-visual
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
 - **Git** (used by default for per-work-item worktree isolation)
 
-### 1. Clone, Build & Run All 154 Deterministic Tests
+### 1. Clone, Build & Run All 188 Deterministic Tests
 
 ```bash
 # Clean build (0 warnings, 0 errors — TreatWarningsAsErrors + SonarAnalyzer enabled)
 dotnet build SoftwareFactory.slnx --no-incremental
 
-# Run the complete offline xUnit suite (154/154 tests, including ArchitectureBoundaryTests)
+# Run the complete offline xUnit suite (188/188 tests, including ArchitectureBoundaryTests)
 dotnet test SoftwareFactory.slnx --no-build
 
 # Inspect all CLI commands and environment variables
@@ -246,17 +246,18 @@ export FACTORY_LLM_OUTPUT_COST_PER_1M="10.00"
 
 ## Architecture Decision Records (ADRs)
 
-1. [ADR-001: Fluxo com Dois Portões Humanos e Arquitetura em Quatro Projetos (.NET)](docs/adr/001-fluxo-e-arquitetura-base.md)
-2. [ADR-002: Gate Determinístico de Verificação via Processo de SO e Adaptabilidade Multi-Stack](docs/adr/002-process-build-verifier-multi-stack.md)
-3. [ADR-003: Primeiro Agente Real (`NativeLlmCodingAgent`), ACI Mínima e Fronteira Multi-Backend](docs/adr/003-native-coding-agent-and-aci.md)
-4. [ADR-004: `Factory.Cli` — Composition Root, Control Plane vs Data Plane e Provedor Real de `IChatClient`](docs/adr/004-factory-cli-composition-root.md)
-5. [ADR-005: `IGrillAgent` & `factory grill` — Entrada HITL 1 na Fábrica com ACI Somente Leitura](docs/adr/005-interactive-grill-agent.md)
-6. [ADR-006: Correções de Dogfooding — `revise-spec`, `NativeGrillAgent` Ancorado, Progresso na CLI e Fail-Fast de Endpoint](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
-7. [ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, `CodingAgent` Ancorado + `delete_file`, `DiffSummary` Real e TUI `Spectre.Console`](docs/adr/007-dogfooding-hardening-responses-api-and-spectre-tui.md)
-8. [ADR-008: Registro Multi-Provedor de LLMs (`LlmChatClientRegistry`) e Roteamento por Papel](docs/adr/008-multi-provider-llm-registry-and-role-routing.md)
+1. [ADR-001: Two Human Gates Workflow and Four-Project Architecture (.NET)](docs/adr/001-fluxo-e-arquitetura-base.md)
+2. [ADR-002: Deterministic Verification Gate via OS Process and Multi-Stack Adaptability](docs/adr/002-process-build-verifier-multi-stack.md)
+3. [ADR-003: First Real Agent (`NativeLlmCodingAgent`), Minimal ACI and Multi-Backend Boundary](docs/adr/003-native-coding-agent-and-aci.md)
+4. [ADR-004: `Factory.Cli` — Composition Root, Control Plane vs Data Plane and Real `IChatClient` Provider](docs/adr/004-factory-cli-composition-root.md)
+5. [ADR-005: `IGrillAgent` & `factory grill` — HITL 1 Entry into the Factory with a Read-Only ACI](docs/adr/005-interactive-grill-agent.md)
+6. [ADR-006: Dogfooding Fixes — `revise-spec`, Grounded `NativeGrillAgent`, CLI Progress and Endpoint Fail-Fast](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
+7. [ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, Grounded `CodingAgent` + `delete_file`, Real `DiffSummary` and `Spectre.Console` TUI](docs/adr/007-dogfooding-hardening-responses-api-and-spectre-tui.md)
+8. [ADR-008: Multi-Provider LLM Registry (`LlmChatClientRegistry`) and Per-Role Routing](docs/adr/008-multi-provider-llm-registry-and-role-routing.md)
 9. [ADR-009: Adversarial Review Agent (`IReviewAgent`) & `WorkItemState.Reviewing`](docs/adr/009-adversarial-review-agent-and-reviewing-state.md)
 10. [ADR-010: Git Worktree Isolation & Two-Layer Protected Paths Policy](docs/adr/010-git-worktree-isolation-and-protected-paths.md)
 11. [ADR-011: OpenTelemetry Observability, FinOps Attempt Ledger & Live Iteration Meter](docs/adr/011-opentelemetry-finops-and-live-meter.md)
+12. [ADR-012: `Factory.Mcp` — Official C# MCP Server (`Tools` + `Prompts` + `Resources`) and Safe In-Worktree `factory_smoke_test`](docs/adr/012-factory-mcp-server-and-smoke-test.md)
 
 ---
 

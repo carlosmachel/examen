@@ -33,7 +33,7 @@ Prior to ADR-011, autonomous SoftwareFactory runs suffered from three observabil
   1. Role-specific pair first: `FACTORY_<ROLE>_LLM_INPUT_COST_PER_1M` / `FACTORY_<ROLE>_LLM_OUTPUT_COST_PER_1M` (`GRILL`, `CODING`, `REVIEW`).
   2. Generic fallback pair: `FACTORY_LLM_INPUT_COST_PER_1M` / `FACTORY_LLM_OUTPUT_COST_PER_1M`.
   - When neither variable in the resolved scope is set, pricing is `null` and `EstimatedCostUsd` remains `null`. Explicit zero rates (`0`) are valid (e.g., local models), while malformed or negative values fail fast with `LlmConfigurationException`.
-  - `StageExecutionMetadata` passes resolved `(Provider, Model, PricingRate)` optionally into `WorkflowEngine` (via `WorkflowTelemetryMetadata`) and `GrillCommandHandler`, keeping `Factory.Orchestrator` decoupled from `Factory.Agents.Providers`.
+  - `StageExecutionMetadata` passes resolved `(Provider, Model, PricingRate)` optionally into `WorkflowEngine` (via `WorkflowTelemetryMetadata`) and `GrillCommandHandler`, keeping the `WorkflowEngine` (`Factory.Orchestrator.Engine`) decoupled from `Factory.Agents.Providers` (escopo esclarecido pela ADR-012).
 
 ### 3. 3A — FreeHand-Inspired Live `meter` & Deterministic BCL Testing
 

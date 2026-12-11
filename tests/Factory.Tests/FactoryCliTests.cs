@@ -2,6 +2,7 @@ using Factory.Agents.Providers;
 using Factory.Cli;
 using Factory.Core.Domain;
 using Factory.Infrastructure.Persistence;
+using Factory.Orchestrator.Application;
 using Microsoft.Extensions.AI;
 using Spectre.Console;
 

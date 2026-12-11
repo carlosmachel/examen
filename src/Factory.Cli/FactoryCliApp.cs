@@ -1,6 +1,7 @@
 using Factory.Agents.Providers;
 using Factory.Cli.Commands;
 using Factory.Core.Domain;
+using Factory.Orchestrator.Application;
 using Microsoft.Extensions.AI;
 
 namespace Factory.Cli;
@@ -79,7 +80,7 @@ public sealed class FactoryCliApp
             using var telemetryHost = FactoryTelemetryHost.StartIfConfigured(_getEnvironmentVariable);
             return await DispatchCommandAsync(command, commandContext, cancellationToken).ConfigureAwait(false);
         }
-        catch (CliUsageException ex)
+        catch (Exception ex) when (ex is CliUsageException or FactoryInputValidationException)
         {
             await stderr.WriteLineAsync($"[USAGE ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.UsageError;

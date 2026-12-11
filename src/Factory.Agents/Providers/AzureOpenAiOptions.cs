@@ -1,3 +1,5 @@
+using Factory.Core.Security;
+
 namespace Factory.Agents.Providers;
 
 public enum AzureOpenAiApiMode
@@ -14,7 +16,7 @@ public sealed record AzureOpenAiOptions(
 {
     public const string EndpointEnvVar = "AZURE_OPENAI_ENDPOINT";
     public const string DeploymentNameEnvVar = "AZURE_OPENAI_DEPLOYMENT_NAME";
-    public const string ApiKeyEnvVar = "AZURE_OPENAI_API_KEY";
+    public const string ApiKeyEnvVar = SecretEnvironmentPolicy.AzureOpenAiApiKeyEnvVar;
     public const string ApiModeEnvVar = "AZURE_OPENAI_API_MODE";
 
     public static AzureOpenAiOptions FromEnvironment(Func<string, string?>? getEnvironmentVariable = null)

@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\Factory.Agents\Factory.Agents.csproj" />
     <ProjectReference Include="..\..\src\Factory.Orchestrator\Factory.Orchestrator.csproj" />
     <ProjectReference Include="..\..\src\Factory.Cli\Factory.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Factory.Mcp\Factory.Mcp.csproj" />
   </ItemGroup>
 
 </Project>

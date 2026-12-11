@@ -1,5 +1,6 @@
 using System.Globalization;
 using Factory.Core.Domain;
+using Factory.Orchestrator.Application;
 using Spectre.Console;
 
 namespace Factory.Cli;
