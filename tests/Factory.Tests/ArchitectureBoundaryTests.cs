@@ -179,6 +179,38 @@ public sealed class ArchitectureBoundaryTests
             + Environment.NewLine + string.Join(Environment.NewLine, violations));
     }
 
+    // ADR-013: elicitation goes only through McpServer.ElicitAsync, so the SDK owns both protocol eras and the
+    // MRTR continuation. Factory.Mcp must never build or resume an input-required result by hand.
+    [Fact]
+    public void FactoryMcp_MustElicitOnlyThroughMcpServerElicitAsync()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var mcpDir = Path.Combine(repoRoot, "src", "Factory.Mcp");
+        Assert.True(Directory.Exists(mcpDir), $"Expected project directory at '{mcpDir}'.");
+        string[] forbiddenTokens = ["InputRequiredResult", "InputRequiredException", "MrtrContext", "RequestInputAsync"];
+
+        var violations = new List<string>();
+        var sourceFiles = GetSourceFiles(mcpDir);
+        foreach (var file in sourceFiles)
+        {
+            var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            var lines = File.ReadAllLines(file);
+            for (var index = 0; index < lines.Length; index++)
+            {
+                violations.AddRange(forbiddenTokens
+                    .Where(token => ContainsNamespaceToken(lines[index], token))
+                    .Select(token => $"{relativePath}:{index + 1}: '{token}'"));
+            }
+        }
+
+        Assert.NotEmpty(sourceFiles);
+        Assert.True(
+            violations.Count == 0,
+            "Factory.Mcp must elicit only through McpServer.ElicitAsync (no hand-written MRTR):"
+            + Environment.NewLine + string.Join(Environment.NewLine, violations));
+        Assert.Contains(sourceFiles, file => File.ReadAllText(file).Contains(".ElicitAsync(", StringComparison.Ordinal));
+    }
+
     private static readonly System.Text.RegularExpressions.Regex StdoutWritePattern = new(
         @"(?<![\w.])(?:global::)?(?:System\s*\.\s*)?Console\s*\.\s*(?:WriteLine|Write|Out|OpenStandardOutput|SetOut)\b"
         + @"|\busing\s+static\s+(?:global::)?System\s*\.\s*Console\s*;",

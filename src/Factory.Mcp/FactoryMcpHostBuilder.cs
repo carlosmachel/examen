@@ -42,11 +42,13 @@ public static class FactoryMcpHostBuilder
 
         var envReader = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         var isolation = isolationManager ?? new GitWorktreeManager();
+        var hitlOptions = FactoryMcpHitlOptions.FromEnvironment(envReader);
 
+        services.AddSingleton(hitlOptions);
+        services.AddSingleton(isolation);
         services.AddSingleton(new FactoryWorkItemApplicationService(isolation));
         services.AddSingleton(new FactoryRunApplicationService(envReader, chatClientFactory, isolation));
         services.AddSingleton(new FactorySmokeTestService(envReader));
-        services.AddSingleton<FactoryMcpTools>();
 
         var assembly = typeof(FactoryMcpHostBuilder).Assembly;
         return services

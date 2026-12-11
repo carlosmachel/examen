@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
 using Factory.Core.Domain;
+using Factory.Infrastructure.Git;
 using Factory.Infrastructure.Persistence;
 using Factory.Mcp;
 using Factory.Mcp.Prompts;
@@ -273,7 +274,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         }
 
         // 6) factory_smoke_test (real dotnet --version inside isolated worktree)
-        var smokeJson = await tools.SmokeTestAsync(_stateDir, "WI-MCP-E2E", "dotnet", ["--version"]);
+        var smokeJson = await SmokeTestAsync(tools, "WI-MCP-E2E", "dotnet", ["--version"]);
         using (var smokeDoc = JsonDocument.Parse(smokeJson))
         {
             Assert.True(smokeDoc.RootElement.GetProperty("succeeded").GetBoolean());
@@ -548,7 +549,7 @@ public sealed class FactoryMcpServerTests : IDisposable
             var builder = Host.CreateEmptyApplicationBuilder(settings: null);
             builder.Logging.ClearProviders();
             FactoryMcpHostBuilder
-                .AddFactoryMcpServices(builder.Services)
+                .AddFactoryMcpServices(builder.Services, ConfirmationFlagEnvironment)
                 .WithStreamServerTransport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream());
 
             var host = builder.Build();
@@ -586,7 +587,7 @@ public sealed class FactoryMcpServerTests : IDisposable
             new FactorySpecArtifacts("docs/spec.md", "docs/adr.md"));
 
         var stateEx = await Assert.ThrowsAsync<McpException>(() =>
-            tools.SmokeTestAsync(_stateDir, "WI-SMOKE-01", "dotnet", ["--version"]));
+            SmokeTestAsync(tools, "WI-SMOKE-01", "dotnet", ["--version"]));
         Assert.Contains("AwaitingAcceptance", stateEx.Message);
 
         // 2) Reject when run with NoWorktree=true (no active worktree)
@@ -594,7 +595,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         await tools.RunAsync(_repoRoot, _stateDir, "WI-SMOKE-01", new FactoryRunToolOptions(UseStub: true, NoWorktree: true));
 
         var noWorktreeEx = await Assert.ThrowsAsync<McpException>(() =>
-            tools.SmokeTestAsync(_stateDir, "WI-SMOKE-01", "dotnet", ["--version"]));
+            SmokeTestAsync(tools, "WI-SMOKE-01", "dotnet", ["--version"]));
         Assert.Contains("worktree", noWorktreeEx.Message, StringComparison.OrdinalIgnoreCase);
 
         // 3) Create a second item with a real isolated worktree in AwaitingAcceptance
@@ -608,31 +609,31 @@ public sealed class FactoryMcpServerTests : IDisposable
         await tools.RunAsync(_repoRoot, _stateDir, "WI-SMOKE-02", new FactoryRunToolOptions(UseStub: true));
 
         // 3a) Reject executables not in allowlist & executables containing path separators
-        await Assert.ThrowsAsync<McpException>(() => tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "sh", ["-c", "echo pwn"]));
-        await Assert.ThrowsAsync<McpException>(() => tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "/bin/sh", ["-c", "echo pwn"]));
-        await Assert.ThrowsAsync<McpException>(() => tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "./dotnet", ["--version"]));
-        await Assert.ThrowsAsync<McpException>(() => tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "../dotnet", ["--version"]));
-        await Assert.ThrowsAsync<McpException>(() => tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", @"C:\dotnet.exe", ["--version"]));
+        await Assert.ThrowsAsync<McpException>(() => SmokeTestAsync(tools, "WI-SMOKE-02", "sh", ["-c", "echo pwn"]));
+        await Assert.ThrowsAsync<McpException>(() => SmokeTestAsync(tools, "WI-SMOKE-02", "/bin/sh", ["-c", "echo pwn"]));
+        await Assert.ThrowsAsync<McpException>(() => SmokeTestAsync(tools, "WI-SMOKE-02", "./dotnet", ["--version"]));
+        await Assert.ThrowsAsync<McpException>(() => SmokeTestAsync(tools, "WI-SMOKE-02", "../dotnet", ["--version"]));
+        await Assert.ThrowsAsync<McpException>(() => SmokeTestAsync(tools, "WI-SMOKE-02", @"C:\dotnet.exe", ["--version"]));
 
         // 3b) Reject invalid path-containing entries in FACTORY_MCP_ALLOWED_SMOKE_COMMANDS
         var toolsWithBadEnv = CreateTools(name =>
             name == FactorySmokeTestService.AllowedCommandsEnvVar ? "/usr/bin/env" : null);
         await Assert.ThrowsAsync<McpException>(() =>
-            toolsWithBadEnv.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "dotnet", ["--version"]));
+            SmokeTestAsync(toolsWithBadEnv, "WI-SMOKE-02", "dotnet", ["--version"]));
 
         // 3c) Reject path traversal in relativeWorkingDirectory
         await Assert.ThrowsAsync<McpException>(() =>
-            tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "dotnet", ["--version"], relativeWorkingDirectory: "../"));
+            SmokeTestAsync(tools, "WI-SMOKE-02", "dotnet", ["--version"], relativeWorkingDirectory: "../"));
 
         // 3d) Reject invalid timeoutSeconds (> 120 or <= 0)
         await Assert.ThrowsAsync<McpException>(() =>
-            tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "dotnet", ["--version"], timeoutSeconds: 0));
+            SmokeTestAsync(tools, "WI-SMOKE-02", "dotnet", ["--version"], timeoutSeconds: 0));
         await Assert.ThrowsAsync<McpException>(() =>
-            tools.SmokeTestAsync(_stateDir, "WI-SMOKE-02", "dotnet", ["--version"], timeoutSeconds: 121));
+            SmokeTestAsync(tools, "WI-SMOKE-02", "dotnet", ["--version"], timeoutSeconds: 121));
 
         // 4) Real execution generating > 12 KB stdout via `dotnet run --project LargeOutputApp --no-build`
-        var largeJson = await tools.SmokeTestAsync(
-            _stateDir,
+        var largeJson = await SmokeTestAsync(
+            tools,
             "WI-SMOKE-02",
             "dotnet",
             ["run", "--project", "LargeOutputApp", "--no-build"]);
@@ -681,7 +682,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         Assert.True(item.WorkspaceIsolation is { IsActive: true });
         Assert.True(Directory.Exists(item.WorkspaceIsolation.WorktreePath));
 
-        var defaultJson = await tools.SmokeTestAsync(_stateDir, "WI-SMOKE-ESC", "dotnet", ["--version"]);
+        var defaultJson = await SmokeTestAsync(tools, "WI-SMOKE-ESC", "dotnet", ["--version"]);
         using (var doc = JsonDocument.Parse(defaultJson))
         {
             var root = doc.RootElement;
@@ -700,7 +701,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         }
 
         // Upper bound (120s) is accepted; 121 is rejected by the existing security test.
-        var maxJson = await tools.SmokeTestAsync(_stateDir, "WI-SMOKE-ESC", "dotnet", ["--version"], timeoutSeconds: 120);
+        var maxJson = await SmokeTestAsync(tools, "WI-SMOKE-ESC", "dotnet", ["--version"], timeoutSeconds: 120);
         using (var doc = JsonDocument.Parse(maxJson))
         {
             Assert.True(doc.RootElement.GetProperty("succeeded").GetBoolean());
@@ -727,7 +728,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         await tools.RunAsync(_repoRoot, _stateDir, "WI-SMOKE-TIMEOUT", new FactoryRunToolOptions(UseStub: true));
 
         var stopwatch = Stopwatch.StartNew();
-        var json = await tools.SmokeTestAsync(_stateDir, "WI-SMOKE-TIMEOUT", executable, arguments, timeoutSeconds: 2);
+        var json = await SmokeTestAsync(tools, "WI-SMOKE-TIMEOUT", executable, arguments, timeoutSeconds: 2);
         stopwatch.Stop();
 
         using var doc = JsonDocument.Parse(json);
@@ -799,11 +800,33 @@ public sealed class FactoryMcpServerTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => EmbeddedGuideReader.Read("missing-guide"));
     }
 
+    // Direct (non-RPC) tool calls have no MCP client to elicit from, so they exercise the ADR-012 guard that
+    // ADR-013 keeps as the explicit 'confirmation-flag' opt-in.
     private static FactoryMcpTools CreateTools(Func<string, string?>? envReader = null) =>
         new(
             new FactoryWorkItemApplicationService(),
             new FactoryRunApplicationService(envReader),
-            new FactorySmokeTestService(envReader));
+            new FactorySmokeTestService(envReader),
+            new FactoryMcpHitlOptions(FactoryMcpHitlMode.ConfirmationFlag),
+            new GitWorktreeManager());
+
+    private Task<string> SmokeTestAsync(
+        FactoryMcpTools tools,
+        string workItemId,
+        string executable,
+        string[] arguments,
+        string? relativeWorkingDirectory = null,
+        int? timeoutSeconds = null) =>
+        tools.SmokeTestAsync(
+            _stateDir,
+            workItemId,
+            executable,
+            new FactorySmokeTestToolOptions(arguments, relativeWorkingDirectory, timeoutSeconds),
+            actor: "carlos",
+            humanApprovalConfirmed: true);
+
+    private static Func<string, string?> ConfirmationFlagEnvironment =>
+        static name => name == FactoryMcpHitlOptions.EnvironmentVariable ? FactoryMcpHitlOptions.ConfirmationFlagValue : null;
 
     // Emits > 8 KB of stdout, then spawns a long-lived child and records its PID so the test can
     // prove the whole process tree died. The PID file path travels as an argument, never interpolated into script text.

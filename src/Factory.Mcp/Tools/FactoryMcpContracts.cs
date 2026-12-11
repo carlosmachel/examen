@@ -38,6 +38,14 @@ public sealed record FactoryRunToolOptions(
     [property: Description("Optional timeout in seconds for deterministic build/test verification steps.")]
     int? VerifyTimeoutSeconds = null);
 
+public sealed record FactorySmokeTestToolOptions(
+    [property: Description("Optional structured command-line arguments passed via ProcessStartInfo.ArgumentList (never shell-interpolated).")]
+    string[]? Arguments = null,
+    [property: Description("Optional worktree-relative subdirectory in which to run the command (defaults to '.').")]
+    string? RelativeWorkingDirectory = null,
+    [property: Description("Optional timeout in seconds (default: 30, maximum: 120).")]
+    int? TimeoutSeconds = null);
+
 internal static class FactoryMcpJson
 {
     public static readonly JsonSerializerOptions SerializerOptions = new()
@@ -140,9 +148,11 @@ internal static class FactoryMcpJson
             })
         };
 
-    public static object CreateSmokeTestPayload(SmokeTestOutcome outcome) =>
+    public static object CreateSmokeTestPayload(SmokeTestOutcome outcome, HumanConfirmation confirmation) =>
         new
         {
+            confirmedBy = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
             workItemId = outcome.WorkItemId,
             workItemState = outcome.WorkItemState,
             worktreePath = outcome.WorktreePath,

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Factory.Core.Domain;
+using Factory.Core.Ports;
 using Factory.Orchestrator.Application;
 using ModelContextProtocol.Server;
 
@@ -8,18 +9,42 @@ namespace Factory.Mcp.Tools;
 [McpServerToolType]
 public sealed class FactoryMcpTools
 {
+    private const string HumanConfirmationNote =
+        "REQUIRES human confirmation: by default the server asks the human directly through an MCP form elicitation shown by the client " +
+        "(clients without form elicitation must use Factory.Cli). Only when the server runs with FACTORY_MCP_HITL_MODE=confirmation-flag " +
+        "must the caller pass humanApprovalConfirmed=true and the human actor name after explicit human approval.";
+
+    private const string FlagActorDescription =
+        "Only used when the server runs with FACTORY_MCP_HITL_MODE=confirmation-flag: non-empty human operator identifier (persisted with 'mcp:' prefix). " +
+        "Ignored in the default elicitation mode, where the human types their name in the confirmation form.";
+
+    private const string FlagConfirmedDescription =
+        "Only used when the server runs with FACTORY_MCP_HITL_MODE=confirmation-flag: true only after the human operator explicitly approved this action. " +
+        "Ignored in the default elicitation mode, where the server asks the human directly.";
+
     private readonly FactoryWorkItemApplicationService _workItemService;
     private readonly FactoryRunApplicationService _runService;
     private readonly FactorySmokeTestService _smokeTestService;
+    private readonly McpHumanDecisionGate _decisionGate;
+    private readonly McpServer? _server;
 
+    // The SDK builds a tool instance per call from the request services, so 'server' is the request-scoped server:
+    // the only one whose client capabilities are meaningful on 2026-07-28 (declared per request in '_meta').
+    // A null server (direct construction outside an MCP request) has no capabilities and fails closed.
     public FactoryMcpTools(
         FactoryWorkItemApplicationService workItemService,
         FactoryRunApplicationService runService,
-        FactorySmokeTestService smokeTestService)
+        FactorySmokeTestService smokeTestService,
+        FactoryMcpHitlOptions hitlOptions,
+        IWorkspaceIsolationManager isolationManager,
+        McpServer? server = null)
     {
+        _server = server;
         _workItemService = workItemService ?? throw new ArgumentNullException(nameof(workItemService));
         _runService = runService ?? throw new ArgumentNullException(nameof(runService));
         _smokeTestService = smokeTestService ?? throw new ArgumentNullException(nameof(smokeTestService));
+        ArgumentNullException.ThrowIfNull(hitlOptions);
+        _decisionGate = new McpHumanDecisionGate(hitlOptions.Mode, _workItemService, isolationManager);
     }
 
     [McpServerTool(Name = "factory_init", Destructive = false, ReadOnly = false, OpenWorld = false)]
@@ -78,26 +103,28 @@ public sealed class FactoryMcpTools
     }
 
     [McpServerTool(Name = "factory_approve_spec", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("HITL Checkpoint 1 approval (AwaitingSpecApproval -> Implementing). REQUIRES explicit prior human confirmation: pass humanApprovalConfirmed=true and the human actor name.")]
+    [Description("HITL Checkpoint 1 approval (AwaitingSpecApproval -> Implementing). " + HumanConfirmationNote)]
     public Task<string> ApproveSpecAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to approve.")] string workItemId,
-        [Description("Non-empty human operator identifier (persisted with 'mcp:' prefix).")] string actor,
-        [Description("MUST be true only after the human operator has explicitly reviewed and approved the Spec and ADR.")] bool humanApprovalConfirmed,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var auditedActor = McpHitlGuard.RequireExplicitHumanApproval(humanApprovalConfirmed, actor, "factory_approve_spec");
-            var item = await _workItemService
-                .ApproveSpecAsync(stateDir, workItemId, auditedActor, cancellationToken)
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_approve_spec", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate.ConfirmAsync(call, HitlDecisionMessages.ApproveSpec, cancellationToken).ConfigureAwait(false);
+            var item = await _decisionGate.CreateAuditedService(decision)
+                .ApproveSpecAsync(stateDir, workItemId, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
             return FactoryMcpJson.Serialize(new
             {
                 workItemId = item.Id,
                 state = item.State,
-                actor = auditedActor,
+                actor = decision.Confirmation.AuditedActor,
+                hitlConfirmation = decision.Confirmation.Method,
                 isSpecApproved = item.IsSpecApproved
             });
         });
@@ -177,55 +204,67 @@ public sealed class FactoryMcpTools
     }
 
     [McpServerTool(Name = "factory_smoke_test", Destructive = false, ReadOnly = false, OpenWorld = false)]
-    [Description("Runs a controlled, zero-shell functional smoke test strictly inside an active isolated worktree (allowed only in AwaitingAcceptance or EscalatedToHuman, using an allowlisted executable such as 'dotnet', capped at 8 KB output with full log persisted under stateDir).")]
+    [Description("Runs a controlled, zero-shell functional smoke test strictly inside an active isolated worktree (allowed only in AwaitingAcceptance or EscalatedToHuman, using an allowlisted executable such as 'dotnet', capped at 8 KB output with full log persisted under stateDir). It runs code written by the agent, so " + HumanConfirmationNote)]
     public Task<string> SmokeTestAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier in AwaitingAcceptance or EscalatedToHuman with an active isolated worktree.")] string workItemId,
         [Description("Allowlisted bare executable name without path separators (default allowlist: 'dotnet'; extensible via FACTORY_MCP_ALLOWED_SMOKE_COMMANDS).")] string executable,
-        [Description("Optional structured command-line arguments passed via ProcessStartInfo.ArgumentList (never shell-interpolated).")] string[]? arguments = null,
-        [Description("Optional worktree-relative subdirectory in which to run the command (defaults to '.').")] string? relativeWorkingDirectory = null,
-        [Description("Optional timeout in seconds (default: 30, maximum: 120).")] int? timeoutSeconds = null,
+        [Description("Optional command shape: arguments (structured, never shell-interpolated), relativeWorkingDirectory (worktree-relative, defaults to '.') and timeoutSeconds (default: 30, maximum: 120).")] FactorySmokeTestToolOptions? options = null,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
+            var plan = new SmokeTestPlan(executable, options?.Arguments, options?.RelativeWorkingDirectory, options?.TimeoutSeconds);
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_smoke_test", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.SmokeTest(item, plan), cancellationToken)
+                .ConfigureAwait(false);
+
+            // The service reloads the work item and re-checks the allowed states before starting any process,
+            // which is the post-answer revalidation ADR-013 requires for the smoke test.
             var request = new SmokeTestRequest
             {
                 StateDir = stateDir,
                 WorkItemId = workItemId,
-                Executable = executable,
-                Arguments = arguments,
-                RelativeWorkingDirectory = relativeWorkingDirectory,
-                TimeoutSeconds = timeoutSeconds
+                Executable = plan.Executable,
+                Arguments = plan.Arguments,
+                RelativeWorkingDirectory = plan.RelativeWorkingDirectory,
+                TimeoutSeconds = plan.TimeoutSeconds
             };
 
             var outcome = await _smokeTestService.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
-            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateSmokeTestPayload(outcome));
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateSmokeTestPayload(outcome, decision.Confirmation));
         });
     }
 
     [McpServerTool(Name = "factory_accept", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("HITL Checkpoint 2 acceptance (AwaitingAcceptance -> Accepted). Commits worktree changes to factory/<id> and optionally merges into the source branch. REQUIRES explicit prior human confirmation: pass humanApprovalConfirmed=true and the human actor name.")]
+    [Description("HITL Checkpoint 2 acceptance (AwaitingAcceptance -> Accepted). Commits worktree changes to factory/<id> and optionally merges into the source branch. " + HumanConfirmationNote)]
     public Task<string> AcceptAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to accept.")] string workItemId,
-        [Description("Non-empty human operator identifier (persisted with 'mcp:' prefix).")] string actor,
-        [Description("MUST be true only after the human operator has explicitly reviewed evidence and approved acceptance.")] bool humanApprovalConfirmed,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         [Description("When true, merges the preserved factory/<id> branch directly into the current branch of the source repository.")] bool merge = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var auditedActor = McpHitlGuard.RequireExplicitHumanApproval(humanApprovalConfirmed, actor, "factory_accept");
-            var outcome = await _workItemService
-                .AcceptAsync(stateDir, workItemId, merge, auditedActor, cancellationToken)
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_accept", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.Accept(item, merge), cancellationToken)
+                .ConfigureAwait(false);
+            var outcome = await _decisionGate.CreateAuditedService(decision)
+                .AcceptAsync(stateDir, workItemId, merge, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
             return FactoryMcpJson.Serialize(new
             {
                 workItemId = outcome.WorkItem.Id,
                 state = outcome.WorkItem.State,
-                actor = auditedActor,
+                actor = decision.Confirmation.AuditedActor,
+                hitlConfirmation = decision.Confirmation.Method,
                 mergedIntoSource = outcome.MergedIntoSource,
                 branchName = outcome.FinalizedIsolation?.BranchName,
                 acceptedCommitSha = outcome.FinalizedIsolation?.AcceptedCommitSha,
@@ -235,82 +274,94 @@ public sealed class FactoryMcpTools
     }
 
     [McpServerTool(Name = "factory_request_changes", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("HITL Checkpoint 2 decision: returns an AwaitingAcceptance work item to Implementing with human feedback and reset attempt count. REQUIRES explicit prior human confirmation: pass humanApprovalConfirmed=true and the human actor name.")]
+    [Description("HITL Checkpoint 2 decision: returns an AwaitingAcceptance work item to Implementing with human feedback and reset attempt count. " + HumanConfirmationNote)]
     public Task<string> RequestChangesAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to return to Implementing.")] string workItemId,
         [Description("Actionable human feedback describing required changes.")] string feedback,
-        [Description("Non-empty human operator identifier (persisted with 'mcp:' prefix).")] string actor,
-        [Description("MUST be true only after the human operator has explicitly asked for changes (this resets the attempt count).")] bool humanApprovalConfirmed,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var auditedActor = McpHitlGuard.RequireExplicitHumanApproval(humanApprovalConfirmed, actor, "factory_request_changes");
-            var item = await _workItemService
-                .RequestChangesAsync(stateDir, workItemId, feedback, auditedActor, cancellationToken)
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_request_changes", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.RequestChanges(item, feedback), cancellationToken)
+                .ConfigureAwait(false);
+            var item = await _decisionGate.CreateAuditedService(decision)
+                .RequestChangesAsync(stateDir, workItemId, feedback, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
             return FactoryMcpJson.Serialize(new
             {
                 workItemId = item.Id,
                 state = item.State,
-                actor = auditedActor,
+                actor = decision.Confirmation.AuditedActor,
+                hitlConfirmation = decision.Confirmation.Method,
                 attemptCount = item.AttemptCount
             });
         });
     }
 
     [McpServerTool(Name = "factory_resume", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("Human escalation decision: resumes an EscalatedToHuman work item with human guidance (returning to Implementing or AwaitingSpecApproval) and resets the attempt count. REQUIRES explicit prior human confirmation: pass humanApprovalConfirmed=true and the human actor name.")]
+    [Description("Human escalation decision: resumes an EscalatedToHuman work item with human guidance (returning to Implementing or AwaitingSpecApproval) and resets the attempt count. " + HumanConfirmationNote)]
     public Task<string> ResumeAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier in EscalatedToHuman state.")] string workItemId,
         [Description("Human guidance to unblock the next attempt or spec revision.")] string guidance,
-        [Description("Non-empty human operator identifier (persisted with 'mcp:' prefix).")] string actor,
-        [Description("MUST be true only after the human operator has explicitly provided the guidance and approved resuming (this resets the attempt count).")] bool humanApprovalConfirmed,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         [Description("When true, returns the work item to AwaitingSpecApproval (HITL 1) instead of Implementing.")] bool returnToSpecApproval = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var auditedActor = McpHitlGuard.RequireExplicitHumanApproval(humanApprovalConfirmed, actor, "factory_resume");
-            var item = await _workItemService
-                .ResumeAsync(stateDir, workItemId, guidance, returnToSpecApproval, auditedActor, cancellationToken)
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_resume", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.Resume(item, guidance, returnToSpecApproval), cancellationToken)
+                .ConfigureAwait(false);
+            var item = await _decisionGate.CreateAuditedService(decision)
+                .ResumeAsync(stateDir, workItemId, guidance, returnToSpecApproval, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
             return FactoryMcpJson.Serialize(new
             {
                 workItemId = item.Id,
                 state = item.State,
-                actor = auditedActor,
+                actor = decision.Confirmation.AuditedActor,
+                hitlConfirmation = decision.Confirmation.Method,
                 returnToSpecApproval
             });
         });
     }
 
     [McpServerTool(Name = "factory_reject", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("Terminal human rejection (moves work item to Rejected and performs zero-residue cleanup of any active worktree and factory/<id> branch). REQUIRES explicit prior human confirmation: pass humanApprovalConfirmed=true and the human actor name.")]
+    [Description("Terminal human rejection (moves work item to Rejected and performs zero-residue cleanup of any active worktree and factory/<id> branch). " + HumanConfirmationNote)]
     public Task<string> RejectAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to reject.")] string workItemId,
         [Description("Human reason for rejecting the work item.")] string reason,
-        [Description("Non-empty human operator identifier (persisted with 'mcp:' prefix).")] string actor,
-        [Description("MUST be true only after the human operator has explicitly confirmed rejection and worktree/branch deletion.")] bool humanApprovalConfirmed,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var auditedActor = McpHitlGuard.RequireExplicitHumanApproval(humanApprovalConfirmed, actor, "factory_reject");
-            var outcome = await _workItemService
-                .RejectAsync(stateDir, workItemId, reason, auditedActor, cancellationToken)
+            var call = new HitlToolCall(_server, stateDir, workItemId, "factory_reject", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.Reject(item, reason), cancellationToken)
+                .ConfigureAwait(false);
+            var outcome = await _decisionGate.CreateAuditedService(decision)
+                .RejectAsync(stateDir, workItemId, reason, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
             return FactoryMcpJson.Serialize(new
             {
                 workItemId = outcome.WorkItem.Id,
                 state = outcome.WorkItem.State,
-                actor = auditedActor,
+                actor = decision.Confirmation.AuditedActor,
+                hitlConfirmation = decision.Confirmation.Method,
                 rolledBackBranch = outcome.RolledBackBranch
             });
         });
