@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-10
-- **Related:** ADR-001, ADR-002, ADR-004, ADR-009, ADR-010, ADR-011
+- **Related:** ADR-001, ADR-002, ADR-004, ADR-009, ADR-010, ADR-011, ADR-013 (partially supersedes section 4)
 
 ## Context
 
@@ -54,6 +54,8 @@ To allow functional test-driving without opening RCE through prompt injection:
 - **No secrets in child processes:** LLM-written code runs in child processes (`factory_smoke_test` with `dotnet run`, and `dotnet test` during verification), so `ProcessVerificationStepRunner` — shared by verification and smoke testing — removes secrets from the child `ProcessStartInfo.Environment`: the known provider key variables (`FACTORY_LLM_API_KEY`, `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, from the shared `Factory.Core.Security.SecretEnvironmentPolicy` constants, which the `Factory.Agents` provider options reuse) plus any variable whose name ends with `_API_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` (case-insensitive, which also covers role-scoped keys such as `FACTORY_CODING_LLM_API_KEY`). All other variables (`PATH`, `HOME`, `DOTNET_*`, `NUGET_*`, ...) are preserved.
 
 ### 4. Anti-Bypass Defense at the HITL Checkpoints (`4A`)
+> **Partially superseded by ADR-013:** human confirmation now goes through MCP elicitation by default; the `humanApprovalConfirmed` guard below survives only as the `confirmation-flag` opt-in, on all six tools.
+
 To prevent an MCP client from autonomously running `init -> approve -> run -> accept` without human review:
 - Official MCP annotations on the 5 human-decision tools (`factory_approve_spec`, `factory_accept`, `factory_reject`, `factory_request_changes`, `factory_resume`): `Destructive = true` (for terminal actions/critical mutations) and explicit descriptions requiring prior human confirmation.
 - **Mandatory deterministic guard:** all 5 human-decision tools (`factory_approve_spec`, `factory_accept`, `factory_reject`, `factory_request_changes`, `factory_resume`) require `humanApprovalConfirmed: true` and a non-empty `actor`; calls with `humanApprovalConfirmed != true` (false or missing) fail deterministically before mutating the FSM. The actor is persisted in the audit trail with the `mcp:` prefix (e.g. `mcp:carlos`). `factory_request_changes` and `factory_resume` reset `AttemptCount`, so without this guard an autonomous client could loop `run -> EscalatedToHuman -> resume -> run` and defeat `MaxAttempts = 3`.
