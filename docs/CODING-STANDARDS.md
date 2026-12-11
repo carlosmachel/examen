@@ -27,3 +27,9 @@ This repository follows a Clean Room C# / .NET 10 architecture enforced both by 
 - All tests in `tests/Factory.Tests` must be deterministic and offline (no live API keys or network calls; use `ScriptedFakeChatClient`, `--stub`, and temp workspaces cleaned up in `Dispose`).
 - Every bug fix requires a regression test proving the failure mode stays fixed.
 - Before considering any change done, `dotnet build SoftwareFactory.slnx` (0 warnings, 0 errors) and `dotnet test SoftwareFactory.slnx --no-build` must both pass completely.
+
+## 6. Architecture Decision Records
+- ADRs under `docs/adr/` are written in **English**.
+- Every ADR follows [`docs/adr/TEMPLATE.md`](adr/TEMPLATE.md): header bullets `Status` / `Date` / `Related`, then the sections `Context`, `Decision`, `Consequences` and `Verification Criteria`, in that order. `Status` is `Proposed`, `Accepted` or `Superseded`.
+- Every "must/only/never" in `Decision` appears in `Verification Criteria` as a verifiable criterion (a test or a deterministic check).
+- A translation or format change never amends a decision. Amendments require a new ADR or an explicit amendment note.

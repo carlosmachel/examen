@@ -2,7 +2,6 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-08
-- **Deciders:** SoftwareFactory Architecture
 - **Related:** ADR-001 (Separation by Axis of Change), ADR-004 (`Factory.Cli` Composition Root), ADR-008 (Multi-Provider Registry & Role Routing), ADR-009 (Adversarial Semantic Review)
 
 ## Context
@@ -13,7 +12,7 @@ Prior to ADR-011, autonomous SoftwareFactory runs suffered from three observabil
 2. **Opaque Latency & Failure Bottlenecks:** When a multi-attempt autonomous run (`Implementing` -> `Verifying` -> `Reviewing`) slowed down or escalated to a human, there were no correlated distributed traces (`Activity`) or quantitative metrics (`Meter`) across LLM turns, deterministic build/test verification, and semantic review.
 3. **Brittle FinOps Cost Attribution:** Hardcoding vendor token price tables inside the codebase goes stale rapidly and breaks for custom/local models (`openai-compatible`, enterprise Azure negotiated rates). Yet operators still need immutable point-in-time USD estimates recorded at execution time so historical cost ledgers remain accurate even when rates change later.
 
-## Decisions
+## Decision
 
 ### 1. 1A — BCL-Native OpenTelemetry Instrumentation in Libraries + Optional OTLP Exporter in `Factory.Cli`
 
@@ -44,8 +43,12 @@ Prior to ADR-011, autonomous SoftwareFactory runs suffered from three observabil
 - **Deterministic Offline Verification:** `ObservabilityAndFinOpsTests` exercises spans, trace correlation, metric emission, and zero-secret-leakage guarantees deterministically in xUnit via BCL `ActivityListener` and `MeterListener` without network calls or live collectors.
 - **CLI FinOps Rendering:** `CliConsoleRenderer` renders a concise FinOps/Telemetry summary (total duration, tokens, estimated USD cost when configured, and per-stage breakdown) in `run` and `status` outputs across both plain-text and Spectre.Console ANSI modes with full `Markup.Escape` safety.
 
-## Trade-offs & Future Evolution
+## Consequences
 
 - **No Built-In Vendor Price Database:** Requiring explicit env vars for USD pricing means cost starts as `null` until configured, but guarantees zero stale pricing surprises and works seamlessly with negotiated Azure contracts and local models.
 - **Per-Stage Granularity in State Files:** Storing one `ExecutionTelemetryRecord` per stage execution (rather than per tool call) keeps WorkItem JSON snapshots compact while OTLP spans capture fine-grained `factory.llm.turn` latency when needed.
 - **Future Evolution:** Budget guardrails (e.g., `--max-budget-usd` auto-escalation before starting the next autonomous attempt) and token-cache pricing fields (`CachedInputTokens`) can build directly on `ExecutionHistory` and `LlmPricingRate` without breaking snapshot compatibility.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

@@ -1,39 +1,51 @@
-# ADR-002: Gate Deterministico de Verificacao via Processo de SO e Adaptabilidade Multi-Stack
+# ADR-002: Deterministic Verification Gate via OS Process and Multi-Stack Adaptability
 
-- **Status:** Aceita
-- **Data:** 2026-11-26
-- **Contexto:** A `SoftwareFactory.sln` possui maquina de estados deterministica, persistencia atomica e protecao contra *path traversal* em .NET 10 (`ADR-001`), mas ainda precisa de verificacao real no sistema operacional (comecando por `dotnet build` e `dotnet test`) sem confiar na resposta textual do agente, sem vazar `System.Diagnostics.Process` para `Factory.Core`, sem inflar `WorkItemContext.json` com logs brutos e mantendo o nucleo agnostico para suportar futuras stacks (como .NET/Blazor, Rust/Tauri, Node/Frontend, Python e cenarios fullstack).
+- **Status:** Accepted
+- **Date:** 2026-11-26
+- **Related:** None
 
-## Decisao
+## Context
 
-1. **Porta Agnostica em `Factory.Core` e Modelos Tipados:**
-   - Definir em `Factory.Core` o contrato de verificacao e os tipos de alvo/etapa/resultado/evidencia em termos neutros de stack (alvo/diretorio de execucao, etapas explicitas com argumentos, `Succeeded`, `ExitCode`, `TimedOut`, `Duration`, resumo/cabecalho enxuto e referencia de log), sem referencias a `System.Diagnostics.Process`, comandos especificos (`dotnet`, `cargo`, `npm`, `pytest`) ou APIs de filesystem.
-   - Estruturar o contrato de `WorkItem` / alvo de execucao para permitir associar a stack ou adaptador correspondente sem acoplar o dominio a arquivos especificos de ecossistema (`.sln`, `package.json`, `Cargo.toml`, `pyproject.toml`).
+`SoftwareFactory.sln` has a deterministic state machine, atomic persistence and protection against *path traversal* in .NET 10 (`ADR-001`), but it still needs real verification on the operating system (starting with `dotnet build` and `dotnet test`) without trusting the agent's textual response, without leaking `System.Diagnostics.Process` into `Factory.Core`, without bloating `WorkItemContext.json` with raw logs, and keeping the core agnostic to support future stacks (such as .NET/Blazor, Rust/Tauri, Node/Frontend, Python and fullstack scenarios).
 
-2. **Adaptadores Concretos por Stack em `Factory.Infrastructure` (Iniciando por .NET):**
-   - Implementar na `Factory.Infrastructure` o adaptador de verificacao via processo do SO para `.NET` (`dotnet build` e `dotnet test` em etapas explicitas).
-   - Manter a estrutura aberta para adicionar adaptadores dedicados a outras stacks no futuro (ex.: `Node/Frontend`, `Blazor`, `Rust/Tauri`, `Python`) sem alterar regras de estado em `Factory.Core`.
+## Decision
 
-3. **Execucao Isolada, Timeout e Encerramento da Arvore de Processos:**
-   - Configurar `ProcessStartInfo` com `UseShellExecute = false`, `CreateNoWindow = true`, `ArgumentList` explicita (sem concatenacao vulneravel de string de comando) e `WorkingDirectory` validado contra o workspace permitido (`SafePathGuard`), falhando de forma controlada se o diretorio for invalido ou estiver fora do escopo.
-   - Suportar `CancellationToken` e `timeout` configuravel (via `CancellationTokenSource.CreateLinkedTokenSource`), encerrando o processo e processos filhos com `Kill(entireProcessTree: true)` em caso de timeout ou cancelamento.
+1. **Agnostic Port in `Factory.Core` and Typed Models:**
+   - Define in `Factory.Core` the verification contract and the target/step/result/evidence types in stack-neutral terms (target/execution directory, explicit steps with arguments, `Succeeded`, `ExitCode`, `TimedOut`, `Duration`, lean summary/header and log reference), with no references to `System.Diagnostics.Process`, specific commands (`dotnet`, `cargo`, `npm`, `pytest`) or filesystem APIs.
+   - Structure the `WorkItem` / execution target contract so that the corresponding stack or adapter can be associated without coupling the domain to ecosystem-specific files (`.sln`, `package.json`, `Cargo.toml`, `pyproject.toml`).
 
-4. **Sem Log Bruto em `WorkItemContext.json`: Referencia de Log, Resumo Enxuto e Evidencia:**
-   - Consumir `StandardOutput` e `StandardError` de forma assincrona antes da conclusao de `WaitForExitAsync` para evitar *deadlock* de buffer.
-   - **Nao persistir logs brutos ou extensos dentro de `WorkItemContext.json`.** O estado/evidencia deve guardar apenas o resultado objetivo (`Succeeded`, `ExitCode`, `TimedOut`, `Duration`), um cabecalho/resumo enxuto (status, comando e trecho relevante de diagnostico) e a referencia do caminho do arquivo de log em disco (quando gerado).
-   - Tratar falhas na gravacao do arquivo de log de forma segura para nao derrubar a verificacao principal, registrando o ocorrido sem quebrar o fluxo.
-   - Em cenarios que envolvem multiplas partes ou camadas (ex.: backend e frontend), exigir evidencias das verificacoes correspondentes para o Ponto Humano 2 de aceite.
+2. **Concrete Per-Stack Adapters in `Factory.Infrastructure` (Starting with .NET):**
+   - Implement in `Factory.Infrastructure` the OS-process verification adapter for `.NET` (`dotnet build` and `dotnet test` in explicit steps).
+   - Keep the structure open to add dedicated adapters for other stacks in the future (e.g. `Node/Frontend`, `Blazor`, `Rust/Tauri`, `Python`) without changing state rules in `Factory.Core`.
 
-## Alternativas Consideradas
+3. **Isolated Execution, Timeout and Process Tree Termination:**
+   - Configure `ProcessStartInfo` with `UseShellExecute = false`, `CreateNoWindow = true`, an explicit `ArgumentList` (no vulnerable command-string concatenation) and a `WorkingDirectory` validated against the allowed workspace (`SafePathGuard`), failing in a controlled way if the directory is invalid or out of scope.
+   - Support `CancellationToken` and a configurable `timeout` (via `CancellationTokenSource.CreateLinkedTokenSource`), terminating the process and child processes with `Kill(entireProcessTree: true)` on timeout or cancellation.
 
-- **Salvar o log bruto completo dentro de `WorkItemContext.json`:** descartada porque infla o arquivo de estado, degrada leitura/escrita atomica e polui o contexto repassado ao fluxo.
-- **Acoplar o contrato do `Factory.Core` diretamente a `dotnet build` / `dotnet test`:** descartada porque dificultaria evoluir a fabrica para projetos em Blazor, Rust/Tauri, frontend Node ou outras stacks sem refatorar o dominio.
-- **Confiar na afirmacao do agente de que build e testes passaram:** descartada por violar a verificacao independente e deterministica via sistema operacional.
-- **Implementar adaptadores para todas as stacks (Node, Rust, Python) desde ja:** descartada para evitar complexidade antecipada antes de validar o adaptador `.NET` na `SoftwareFactory.sln` e na cobaia `Repo2Mermaid`.
+4. **No Raw Log in `WorkItemContext.json`: Log Reference, Lean Summary and Evidence:**
+   - Consume `StandardOutput` and `StandardError` asynchronously before `WaitForExitAsync` completes to avoid buffer *deadlock*.
+   - **Do not persist raw or extensive logs inside `WorkItemContext.json`.** The state/evidence must store only the objective result (`Succeeded`, `ExitCode`, `TimedOut`, `Duration`), a lean header/summary (status, command and relevant diagnostic excerpt) and the reference to the log file path on disk (when generated).
+   - Handle failures when writing the log file safely so as not to bring down the main verification, recording what happened without breaking the flow.
+   - In scenarios involving multiple parts or layers (e.g. backend and frontend), require evidence of the corresponding verifications for Human Checkpoint 2 acceptance.
 
-## Restricoes de Implementacao
+### Alternatives Considered
 
-- `Factory.Core` nao pode referenciar `System.Diagnostics.Process`, SDKs de IA ou APIs diretas de sistema de arquivos.
-- `WorkingDirectory` deve ser validado com `SafePathGuard` / normalizacao de caminho antes de iniciar o processo, retornando falha controlada sem excecao nao tratada quando invalido.
-- Processos filhos devem ser encerrados em timeout ou cancelamento (`Kill(entireProcessTree: true)`).
-- `WorkItemContext.json` nao pode receber log bruto; deve conter apenas resumo/cabecalho enxuto e referencia de arquivo de log (com tratamento seguro se a escrita do log falhar).
+- **Save the complete raw log inside `WorkItemContext.json`:** discarded because it bloats the state file, degrades atomic read/write and pollutes the context passed to the flow.
+- **Couple the `Factory.Core` contract directly to `dotnet build` / `dotnet test`:** discarded because it would make it harder to evolve the factory to Blazor, Rust/Tauri, Node frontend or other stack projects without refactoring the domain.
+- **Trust the agent's claim that build and tests passed:** discarded because it violates independent, deterministic verification via the operating system.
+- **Implement adapters for all stacks (Node, Rust, Python) right away:** discarded to avoid premature complexity before validating the `.NET` adapter on `SoftwareFactory.sln` and on the `Repo2Mermaid` guinea pig.
+
+### Implementation Constraints
+
+- `Factory.Core` cannot reference `System.Diagnostics.Process`, AI SDKs or direct file system APIs.
+- `WorkingDirectory` must be validated with `SafePathGuard` / path normalization before starting the process, returning a controlled failure without an unhandled exception when invalid.
+- Child processes must be terminated on timeout or cancellation (`Kill(entireProcessTree: true)`).
+- `WorkItemContext.json` cannot receive raw logs; it must contain only a lean summary/header and a log file reference (with safe handling if writing the log fails).
+
+## Consequences
+
+Not recorded at decision time.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

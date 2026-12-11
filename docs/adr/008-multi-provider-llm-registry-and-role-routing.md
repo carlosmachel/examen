@@ -1,40 +1,45 @@
-# ADR-008: Registro Multi-Provedor de LLMs (`LlmChatClientRegistry`) e Roteamento por Papel
+# ADR-008: Multi-Provider LLM Registry (`LlmChatClientRegistry`) and Per-Role Routing
 
-- **Status:** Aceita
-- **Data:** 2026-12-06
-- **Relacionadas:** ADR-001 (Separação por Eixo de Mudança), ADR-003 (`NativeLlmCodingAgent`), ADR-004 (`Factory.Cli` Composition Root), ADR-005 (`IGrillAgent`), ADR-007 (Responses API)
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Related:** ADR-001 (Separation by Axis of Change), ADR-003 (`NativeLlmCodingAgent`), ADR-004 (`Factory.Cli` Composition Root), ADR-005 (`IGrillAgent`), ADR-007 (Responses API)
 
-## Contexto
-Embora `NativeGrillAgent` e `NativeLlmCodingAgent` já dependam exclusivamente da abstração `IChatClient` (`Microsoft.Extensions.AI`), `Factory.Cli` e `Factory.Agents/Providers` ainda estavam acoplados diretamente a `AzureOpenAiOptions` e `AzureOpenAiChatClientFactory`. Com múltiplos papéis de agente (`Grill`, `Coding` e o futuro `Review` da ADR-009) e a necessidade real de alternar provedores e modelos (ex.: Azure OpenAI para `Coding`, OpenAI direto para `Review` ou servidor local compatível com OpenAI como Ollama/LM Studio para testes de baixo custo), manter a CLI acoplada a um único provedor viola a separação por eixo de mudança da ADR-001.
+## Context
 
-## Decisões
+Although `NativeGrillAgent` and `NativeLlmCodingAgent` already depend exclusively on the `IChatClient` abstraction (`Microsoft.Extensions.AI`), `Factory.Cli` and `Factory.Agents/Providers` were still directly coupled to `AzureOpenAiOptions` and `AzureOpenAiChatClientFactory`. With multiple agent roles (`Grill`, `Coding` and the future `Review` of ADR-009) and the real need to switch providers and models (e.g. Azure OpenAI for `Coding`, OpenAI directly for `Review`, or a local OpenAI-compatible server such as Ollama/LM Studio for low-cost tests), keeping the CLI coupled to a single provider violates ADR-001's separation by axis of change.
 
-### 1. Papéis de Agente e Contrato Agnóstico de Configuração em `Factory.Agents/Providers`
-- Introduzir em `Factory.Agents.Providers` (sem alterar `Factory.Core` nem `Factory.Orchestrator`, e **sem adicionar nenhum pacote NuGet**):
+## Decision
+
+### 1. Agent Roles and Agnostic Configuration Contract in `Factory.Agents/Providers`
+- Introduce in `Factory.Agents.Providers` (without changing `Factory.Core` or `Factory.Orchestrator`, and **without adding any NuGet package**):
   - `FactoryAgentRole` (`Default`, `Grill`, `Coding`, `Review`).
   - `LlmApiMode` (`ChatCompletions`, `Responses`).
-  - `LlmConfigurationException : InvalidOperationException` como exceção pública de configuração acionável.
-  - `LlmProviderOptions` (`Provider`, `Model`, `Endpoint`, `ApiKey`, `ApiMode`, `Role`) com `ToString()`/`PrintMembers` redigindo `ApiKey` (`[REDACTED]`) para nunca vazar segredos em logs ou diagnósticos.
+  - `LlmConfigurationException : InvalidOperationException` as the public actionable configuration exception.
+  - `LlmProviderOptions` (`Provider`, `Model`, `Endpoint`, `ApiKey`, `ApiMode`, `Role`) with `ToString()`/`PrintMembers` redacting `ApiKey` (`[REDACTED]`) so secrets never leak into logs or diagnostics.
 
-### 2. Precedência Determinística e Isolamento de Credenciais por Papel
-- `LlmProviderOptions.FromEnvironment(role)` resolve variáveis de ambiente seguindo precedência estrita:
-  1. Override por papel: `FACTORY_GRILL_LLM_*`, `FACTORY_CODING_LLM_*`, `FACTORY_REVIEW_LLM_*`.
-  2. Configuração genérica: `FACTORY_LLM_PROVIDER`, `FACTORY_LLM_ENDPOINT`, `FACTORY_LLM_MODEL`, `FACTORY_LLM_API_KEY`, `FACTORY_LLM_API_MODE`.
-  3. Retrocompatibilidade legada: `AZURE_OPENAI_*` (quando provedor efetivo é `azure-openai` ou inferido automaticamente) e `OPENAI_*` (quando provedor efetivo é `openai` ou inferido via `OPENAI_API_KEY`).
-- **Isolamento crítico entre provedores:** quando um papel declara `FACTORY_<ROLE>_LLM_PROVIDER` diferente do provedor padrão efetivo (ex.: padrão `azure-openai`, mas `FACTORY_REVIEW_LLM_PROVIDER=openai`), os campos `ENDPOINT`, `MODEL`, `API_KEY` e `API_MODE` **não herdam** os valores genéricos `FACTORY_LLM_*` nem `AZURE_OPENAI_*` do outro provedor — evitando vazamento acidental de chaves ou endpoints entre provedores. Quando o papel mantém o mesmo provedor (ex.: sobrescrevendo apenas `FACTORY_CODING_LLM_MODEL`), herda normalmente os demais campos do padrão.
+### 2. Deterministic Precedence and Per-Role Credential Isolation
+- `LlmProviderOptions.FromEnvironment(role)` resolves environment variables following strict precedence:
+  1. Per-role override: `FACTORY_GRILL_LLM_*`, `FACTORY_CODING_LLM_*`, `FACTORY_REVIEW_LLM_*`.
+  2. Generic configuration: `FACTORY_LLM_PROVIDER`, `FACTORY_LLM_ENDPOINT`, `FACTORY_LLM_MODEL`, `FACTORY_LLM_API_KEY`, `FACTORY_LLM_API_MODE`.
+  3. Legacy backward compatibility: `AZURE_OPENAI_*` (when the effective provider is `azure-openai` or inferred automatically) and `OPENAI_*` (when the effective provider is `openai` or inferred via `OPENAI_API_KEY`).
+- **Critical isolation between providers:** when a role declares a `FACTORY_<ROLE>_LLM_PROVIDER` different from the effective default provider (e.g. default `azure-openai`, but `FACTORY_REVIEW_LLM_PROVIDER=openai`), the `ENDPOINT`, `MODEL`, `API_KEY` and `API_MODE` fields **do not inherit** the generic `FACTORY_LLM_*` values or the other provider's `AZURE_OPENAI_*` — avoiding accidental leakage of keys or endpoints between providers. When the role keeps the same provider (e.g. overriding only `FACTORY_CODING_LLM_MODEL`), it inherits the remaining default fields normally.
 
-### 3. Registro Plugável (`ILlmChatClientProvider` + `LlmChatClientRegistry`) com 3 Provedores Built-In
-- `ILlmChatClientProvider` (`ProviderId`, `Create(LlmProviderOptions)`) e `ILlmChatClientFactory` implementada por `LlmChatClientRegistry` (lookup case-insensitive e construtor aberto para provedores futuros como Anthropic/Gemini ou fakes de teste).
-- Três provedores built-in usando exclusivamente os pacotes já presentes em `Factory.Agents.csproj`:
-  1. **`azure-openai`** (`AzureOpenAiChatClientProvider`): delega para `AzureOpenAiOptions` + `AzureOpenAiChatClientFactory` preservando fail-fast de endpoint (`/openai/...`, `/api/projects/...`), `DefaultAzureCredential`/`ApiKeyCredential` e modos `chat`/`responses`.
-  2. **`openai`** (`OpenAiChatClientProvider`): exige `ApiKey` e `Model`, suporta `Endpoint` opcional e modos `ChatCompletions` (`OpenAIClient`) e `Responses` (`ResponsesClient`).
-  3. **`openai-compatible`** (`OpenAiCompatibleChatClientProvider`): exige `Endpoint` e `Model`, usa credencial placeholder `"not-required"` quando `ApiKey` é omitida (compatível com Ollama / LM Studio locais), suportando `ChatCompletions` e `Responses`.
+### 3. Pluggable Registry (`ILlmChatClientProvider` + `LlmChatClientRegistry`) with 3 Built-In Providers
+- `ILlmChatClientProvider` (`ProviderId`, `Create(LlmProviderOptions)`) and `ILlmChatClientFactory` implemented by `LlmChatClientRegistry` (case-insensitive lookup and a constructor open to future providers such as Anthropic/Gemini or test fakes).
+- Three built-in providers using exclusively the packages already present in `Factory.Agents.csproj`:
+  1. **`azure-openai`** (`AzureOpenAiChatClientProvider`): delegates to `AzureOpenAiOptions` + `AzureOpenAiChatClientFactory`, preserving endpoint fail-fast (`/openai/...`, `/api/projects/...`), `DefaultAzureCredential`/`ApiKeyCredential` and `chat`/`responses` modes.
+  2. **`openai`** (`OpenAiChatClientProvider`): requires `ApiKey` and `Model`, supports an optional `Endpoint` and the `ChatCompletions` (`OpenAIClient`) and `Responses` (`ResponsesClient`) modes.
+  3. **`openai-compatible`** (`OpenAiCompatibleChatClientProvider`): requires `Endpoint` and `Model`, uses the placeholder credential `"not-required"` when `ApiKey` is omitted (compatible with local Ollama / LM Studio), supporting `ChatCompletions` and `Responses`.
 
-### 4. Desacoplamento Total de `Factory.Cli`
-- `FactoryCliApp` deixa de conhecer `AzureOpenAiOptions` e passa a depender exclusivamente de `Func<LlmProviderOptions, IChatClient>` (default `LlmChatClientRegistry.CreateDefault().Create`) e `LlmConfigurationException` -> `CliExitCodes.ConfigurationError`.
-- `grill` e `revise-spec` resolvem `FactoryAgentRole.Grill`; `run` resolve `FactoryAgentRole.Coding`.
-- Retrocompatibilidade 100% preservada com configurações existentes baseadas apenas em `AZURE_OPENAI_*`.
+### 4. Full Decoupling of `Factory.Cli`
+- `FactoryCliApp` no longer knows `AzureOpenAiOptions` and depends exclusively on `Func<LlmProviderOptions, IChatClient>` (default `LlmChatClientRegistry.CreateDefault().Create`) and `LlmConfigurationException` -> `CliExitCodes.ConfigurationError`.
+- `grill` and `revise-spec` resolve `FactoryAgentRole.Grill`; `run` resolves `FactoryAgentRole.Coding`.
+- 100% backward compatibility preserved with existing configurations based only on `AZURE_OPENAI_*`.
 
-## Consequências
-- **Positivas:** Permite roteamento de modelo/provedor por papel (ex.: modelo mais barato no `Grill`, mais forte no `Coding` e provedor independente no futuro `Review`), suporta provedores locais compatíveis com OpenAI sem novos pacotes NuGet e desacopla `Factory.Cli` de qualquer provedor específico.
-- **Trade-offs:** Configuração via variáveis de ambiente (12-Factor) pode crescer se houver muitos papéis (perfis em arquivo JSON/YAML podem ser introduzidos posteriormente sem alterar `LlmProviderOptions` nem `LlmChatClientRegistry`); `Factory.Core` e `Factory.Orchestrator` permanecem intactos.
+## Consequences
+- **Positive:** Enables per-role model/provider routing (e.g. a cheaper model in `Grill`, a stronger one in `Coding` and an independent provider in the future `Review`), supports local OpenAI-compatible providers without new NuGet packages and decouples `Factory.Cli` from any specific provider.
+- **Trade-offs:** Configuration via environment variables (12-Factor) may grow if there are many roles (JSON/YAML file profiles can be introduced later without changing `LlmProviderOptions` or `LlmChatClientRegistry`); `Factory.Core` and `Factory.Orchestrator` remain untouched.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

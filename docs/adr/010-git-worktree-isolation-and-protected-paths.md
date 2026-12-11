@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-07
-- **Deciders:** SoftwareFactory Architecture
+- **Related:** None
 
 ## Context
 
@@ -13,7 +13,7 @@ Autonomous coding runs execute directly against a target repository (`--workspac
 
 We need deterministic workspace isolation that preserves iterative progress across autonomous retry/auto-heal attempts, cleanly delivers accepted work onto a dedicated branch without mutating `main`, deterministically rolls back rejected work, and enforces tamper protection in depth.
 
-## Decisions
+## Decision
 
 ### 1. Per-Work-Item Git Worktree Isolation
 By default, `factory run` isolates execution in a dedicated Git worktree stored inside the Control Plane (`--state-dir`) rather than mutating the user's Data Plane (`--workspace`):
@@ -61,8 +61,12 @@ Protection is enforced across two independent layers:
 - **Layer 1 (Preventive — `WorkspaceAciToolkit` in `Factory.Agents`):** `list_files` and `read_file` remain permitted on protected paths so agents can read standards, analyzer rules, specs, and ADRs. `write_file`, `edit_file`, and `delete_file` reject any matching path **before** touching disk with `ERROR [PROTECTED_PATH]`.
 - **Layer 2 (Detective Gate — `ProtectedPathsBuildVerifier` in `Factory.Infrastructure`):** Wraps `IBuildVerifier` as a decorator. Before delegating to build/test execution, it inspects `git status --porcelain --untracked-files=all` inside the execution worktree via `IWorkspaceIsolationManager.FindModifiedProtectedPathsAsync`. If any protected file was modified, added, deleted, or renamed (e.g., by an external Class B coding agent bypassing ACI), verification fails immediately without rewarding tampered code.
 
-## Trade-offs & Future Evolution
+## Consequences
 
 - **Git Requirement by Default:** Requiring a clean Git repository with at least one commit adds a small precondition check, but eliminates silent data corruption and establishes a pit of success; `--no-worktree` preserves explicit escape hatch ergonomics.
 - **Control Plane Disk Footprint:** Ephemeral worktrees live under `<state-dir>/worktrees/` (outside the repository), keeping Control and Data Planes physically disjoint (ADR-004). They are cleaned up automatically on `accept` and `reject`.
 - **Future Evolution — Holdout Tests in the Control Plane:** Layer 2 currently prevents agents from tampering with repository governance and existing architecture tests. As SoftwareFactory evolves toward stronger behavioral verification and Class B external agents, Layer 2 can naturally expand to run *Holdout Tests* stored in `--state-dir` (Control Plane)—completely outside the coding agent's workspace visibility—so agents can neither read nor overfit to acceptance assertions prior to deterministic verification.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

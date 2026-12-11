@@ -246,12 +246,12 @@ export FACTORY_LLM_OUTPUT_COST_PER_1M="10.00"
 
 ## Architecture Decision Records (ADRs)
 
-1. [ADR-001: Two Human Gates Workflow and Four-Project Architecture (.NET)](docs/adr/001-fluxo-e-arquitetura-base.md)
+1. [ADR-001: Flow with Two Human Gates and Four-Project Architecture (.NET)](docs/adr/001-base-flow-and-architecture.md)
 2. [ADR-002: Deterministic Verification Gate via OS Process and Multi-Stack Adaptability](docs/adr/002-process-build-verifier-multi-stack.md)
 3. [ADR-003: First Real Agent (`NativeLlmCodingAgent`), Minimal ACI and Multi-Backend Boundary](docs/adr/003-native-coding-agent-and-aci.md)
 4. [ADR-004: `Factory.Cli` — Composition Root, Control Plane vs Data Plane and Real `IChatClient` Provider](docs/adr/004-factory-cli-composition-root.md)
 5. [ADR-005: `IGrillAgent` & `factory grill` — HITL 1 Entry into the Factory with a Read-Only ACI](docs/adr/005-interactive-grill-agent.md)
-6. [ADR-006: Dogfooding Fixes — `revise-spec`, Grounded `NativeGrillAgent`, CLI Progress and Endpoint Fail-Fast](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
+6. [ADR-006: Dogfooding Fixes — `revise-spec`, Workspace-Grounded `NativeGrillAgent`, CLI Progress and Endpoint Fail-Fast](docs/adr/006-grill-ux-spec-revision-and-endpoint-validation.md)
 7. [ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, Grounded `CodingAgent` + `delete_file`, Real `DiffSummary` and `Spectre.Console` TUI](docs/adr/007-dogfooding-hardening-responses-api-and-spectre-tui.md)
 8. [ADR-008: Multi-Provider LLM Registry (`LlmChatClientRegistry`) and Per-Role Routing](docs/adr/008-multi-provider-llm-registry-and-role-routing.md)
 9. [ADR-009: Adversarial Review Agent (`IReviewAgent`) & `WorkItemState.Reviewing`](docs/adr/009-adversarial-review-agent-and-reviewing-state.md)

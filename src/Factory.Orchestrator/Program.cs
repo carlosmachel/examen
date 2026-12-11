@@ -26,7 +26,7 @@ static async Task RunHappyPathWithRetryAsync(JsonFileWorkItemStore store, ICodin
     Console.WriteLine("--- Scenario 1: HITL 1 -> Autonomous Retry -> HITL 2 Acceptance ---");
 
     var item = WorkItemContext.Create("WI-001", "Repo2Mermaid CLI bootstrap");
-    item.SubmitForSpecApproval("docs/specs/repo2mermaid.md", "docs/adr/001-fluxo-e-arquitetura-base.md");
+    item.SubmitForSpecApproval("docs/specs/repo2mermaid.md", "docs/adr/001-base-flow-and-architecture.md");
     await store.SaveAsync(item);
     Console.WriteLine($"[HITL 1] Saved '{item.Id}' in state: {item.State}");
 
@@ -57,7 +57,7 @@ static async Task RunEscalationAndResumeAsync(JsonFileWorkItemStore store, ICodi
     Console.WriteLine("--- Scenario 2: MaxAttempts = 3 Ceiling -> Auto Escalation -> Human Resume ---");
 
     var item = WorkItemContext.Create("WI-002", "Handle cyclic project references");
-    item.SubmitForSpecApproval("docs/specs/repo2mermaid.md", "docs/adr/001-fluxo-e-arquitetura-base.md");
+    item.SubmitForSpecApproval("docs/specs/repo2mermaid.md", "docs/adr/001-base-flow-and-architecture.md");
     item.ApproveSpec(actor: "carlos");
     await store.SaveAsync(item);
 

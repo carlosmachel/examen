@@ -1,44 +1,49 @@
-# ADR-003: Primeiro Agente Real (`NativeLlmCodingAgent`), ACI Mínima e Fronteira Multi-Backend
+# ADR-003: First Real Agent (`NativeLlmCodingAgent`), Minimal ACI and Multi-Backend Boundary
 
-- **Status:** Aceita
-- **Data:** 2026-11-27
-- **Relacionadas:** ADR-001 (Fluxo e Topologia Base), ADR-002 (Gate Determinístico via SO & Multi-Stack)
+- **Status:** Accepted
+- **Date:** 2026-11-27
+- **Related:** ADR-001 (Base Flow and Topology), ADR-002 (Deterministic Gate via OS & Multi-Stack)
 
-## Contexto
-Com a casca determinística (Marco 0) e a verificação real via SO (`ProcessBuildVerifier`, Marco 1) concluídas, precisamos substituir o `StubCodingAgent` em `Factory.Agents` pelo primeiro agente real baseado em LLM, preservando o princípio *Deterministic Shell, Probabilistic Core* e mantendo a arquitetura aberta para múltiplos backends futuros (como `Microsoft.Agents.AI.GitHub.Copilot`, Claude Code via ACP ou workers externos).
+## Context
 
-## Decisões
+With the deterministic shell (Milestone 0) and real verification via the OS (`ProcessBuildVerifier`, Milestone 1) complete, we need to replace the `StubCodingAgent` in `Factory.Agents` with the first real LLM-based agent, preserving the *Deterministic Shell, Probabilistic Core* principle and keeping the architecture open to multiple future backends (such as `Microsoft.Agents.AI.GitHub.Copilot`, Claude Code via ACP or external workers).
 
-### 1. Casca Rígida (1 Tentativa = 1 Passada de Edição)
-- O `ICodingAgent` atua estritamente na edição de código no workspace; **não** recebe ferramenta de shell nem executa `dotnet build`/`dotnet test`.
-- A validação oficial permanece sob controle exclusivo do `WorkflowEngine` via `IBuildVerifier` (ADR-002), que injeta o resumo enxuto da falha na tentativa seguinte até `MaxAttempts = 3`.
+## Decision
 
-### 2. Porta `ICodingAgent` Agnóstica de Backend (2 Classes de Adaptadores)
-- `Factory.Core` permanece sem dependência de `Microsoft.Agents.AI` ou `Microsoft.Extensions.AI`.
-- A porta `ICodingAgent` suporta dois perfis distintos de implementação em `Factory.Agents`, com modelos de segurança diferentes:
-  - **Classe A (In-Process):** `NativeLlmCodingAgent` sobre `IChatClient` + `ChatClientAgent` enxuto (`Microsoft.Agents.AI`), protegido em camada de aplicação (`SafePathGuard` + ferramentas restritas).
-  - **Classe B (Externos / *Batteries-Included* — futuro):** agentes como GitHub Copilot SDK (`Microsoft.Agents.AI.GitHub.Copilot`) e Claude Code (ACP), que trazem ACI própria e exigem isolamento em camada de SO/worktree/container (Marco 4/5).
-- No Marco 2 implementamos a **Classe A (`NativeLlmCodingAgent`)**, sem adotar `AsHarnessAgent()` para evitar dois orquestradores competindo com o `WorkflowEngine`.
+### 1. Rigid Shell (1 Attempt = 1 Editing Pass)
+- The `ICodingAgent` acts strictly on code editing in the workspace; it does **not** receive a shell tool nor run `dotnet build`/`dotnet test`.
+- Official validation remains under the exclusive control of the `WorkflowEngine` via `IBuildVerifier` (ADR-002), which injects the lean failure summary into the next attempt up to `MaxAttempts = 3`.
 
-### 3. ACI Mínima In-Process (4 `AIFunction`, sem MCP neste marco)
-- Ferramentas expostas via `AIFunctionFactory.Create(...)` diretamente em `Factory.Agents`, todas validadas por `SafePathGuard` e com bloqueio explícito de `.git/`, `bin/` e `obj/`:
-  1. `list_files(relativePath, pattern?)` — listagem com teto de entradas.
-  2. `read_file(relativePath, startLine?, endLine?)` — leitura com números de linha e aviso explícito em caso de truncamento.
-  3. `write_file(relativePath, content)` — criação/escrita explícita dentro do limite de tamanho.
-  4. `edit_file(relativePath, oldText, newText)` — substituição exata de bloco com mensagens de erro estruturadas e acionáveis em caso de ausência ou ambiguidade.
-- MCP fica reservado para quando houver fronteira real de processo ou integração com ferramentas externas.
+### 2. Backend-Agnostic `ICodingAgent` Port (2 Adapter Classes)
+- `Factory.Core` remains free of any dependency on `Microsoft.Agents.AI` or `Microsoft.Extensions.AI`.
+- The `ICodingAgent` port supports two distinct implementation profiles in `Factory.Agents`, with different security models:
+  - **Class A (In-Process):** `NativeLlmCodingAgent` over `IChatClient` + a lean `ChatClientAgent` (`Microsoft.Agents.AI`), protected at the application layer (`SafePathGuard` + restricted tools).
+  - **Class B (External / *Batteries-Included* — future):** agents such as the GitHub Copilot SDK (`Microsoft.Agents.AI.GitHub.Copilot`) and Claude Code (ACP), which bring their own ACI and require isolation at the OS/worktree/container layer (Milestone 4/5).
+- In Milestone 2 we implement **Class A (`NativeLlmCodingAgent`)**, without adopting `AsHarnessAgent()` to avoid two orchestrators competing with the `WorkflowEngine`.
 
-### 4. Contenção Interna do Núcleo Probabilístico
-Para evitar loops internos de *tool calling* dentro de uma única tentativa da FSM:
-1. Teto de iterações por tentativa (`MaximumIterationsPerRequest`).
-2. Timeout explícito via `CancellationToken`.
-3. Teto de tamanho em leitura/escrita de arquivos.
-4. Retorno de domínio estruturado em `Factory.Core` (`AgentExecutionResult` com resumo, arquivos tocados, motivo de parada e contagem básica de uso/tokens).
+### 3. Minimal In-Process ACI (4 `AIFunction`, no MCP in this milestone)
+- Tools exposed via `AIFunctionFactory.Create(...)` directly in `Factory.Agents`, all validated by `SafePathGuard` and with explicit blocking of `.git/`, `bin/` and `obj/`:
+  1. `list_files(relativePath, pattern?)` — listing with an entry ceiling.
+  2. `read_file(relativePath, startLine?, endLine?)` — reading with line numbers and an explicit warning on truncation.
+  3. `write_file(relativePath, content)` — explicit creation/writing within the size limit.
+  4. `edit_file(relativePath, oldText, newText)` — exact block replacement with structured, actionable error messages on absence or ambiguity.
+- MCP is reserved for when there is a real process boundary or integration with external tools.
 
-### 5. Manutenção do `WorkflowEngine` Próprio
-- Mantemos a FSM determinística própria em `Factory.Orchestrator` pela simplicidade proporcional, legibilidade do estado em disco e isolamento de APIs `--prerelease`.
-- `Microsoft.Agents.AI.Workflows` será reavaliado em `Factory.Orchestrator` quando o fluxo exigir paralelismo real (Fan-Out/Fan-In) ou checkpointing distribuído de longa duração.
+### 4. Internal Containment of the Probabilistic Core
+To avoid internal *tool calling* loops within a single FSM attempt:
+1. Iteration ceiling per attempt (`MaximumIterationsPerRequest`).
+2. Explicit timeout via `CancellationToken`.
+3. Size ceiling on file reads/writes.
+4. Structured domain return in `Factory.Core` (`AgentExecutionResult` with summary, touched files, stop reason and basic usage/token count).
 
-## Consequências
-- **Positivas:** Controle determinístico de custo/retry, testabilidade completa de `Factory.Agents` com `IChatClient` fake antes de chamar um provedor real, e porta `ICodingAgent` pronta para evoluir para adaptadores externos.
-- **Trade-offs:** Construção inicial da ACI mínima (4 funções) em vez de delegar a um harness pronto; ausência de paralelismo multi-agente no orquestrador até haver necessidade concreta.
+### 5. Keeping Our Own `WorkflowEngine`
+- We keep our own deterministic FSM in `Factory.Orchestrator` for proportional simplicity, readability of the on-disk state and isolation from `--prerelease` APIs.
+- `Microsoft.Agents.AI.Workflows` will be re-evaluated in `Factory.Orchestrator` when the flow requires real parallelism (Fan-Out/Fan-In) or long-running distributed checkpointing.
+
+## Consequences
+- **Positive:** Deterministic control of cost/retry, full testability of `Factory.Agents` with a fake `IChatClient` before calling a real provider, and an `ICodingAgent` port ready to evolve to external adapters.
+- **Trade-offs:** Initial construction of the minimal ACI (4 functions) instead of delegating to a ready-made harness; no multi-agent parallelism in the orchestrator until there is a concrete need.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

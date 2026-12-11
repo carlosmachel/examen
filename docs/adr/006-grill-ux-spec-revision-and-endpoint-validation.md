@@ -1,42 +1,47 @@
-# ADR-006: Correções de Dogfooding — `revise-spec`, `NativeGrillAgent` Ancorado no Workspace, Progresso na CLI e Fail-Fast de Endpoint
+# ADR-006: Dogfooding Fixes — `revise-spec`, Workspace-Grounded `NativeGrillAgent`, CLI Progress and Endpoint Fail-Fast
 
-- **Status:** Aceita
-- **Data:** 2026-12-04
-- **Relacionadas:** ADR-001 (Fluxo com 2 Portões Humanos), ADR-004 (`Factory.Cli` & Control Plane vs Data Plane), ADR-005 (`IGrillAgent` & `factory grill`)
+- **Status:** Accepted
+- **Date:** 2026-12-04
+- **Related:** ADR-001 (Flow with 2 Human Gates), ADR-004 (`Factory.Cli` & Control Plane vs Data Plane), ADR-005 (`IGrillAgent` & `factory grill`)
 
-## Contexto
-No primeiro *dogfooding* real do comando `factory grill` sobre o repositório cobaia `Repo2Mermaid` (Marco 3), cinco defeitos concretos de UX, confiabilidade e aderência arquitetural apareceram em produção local:
+## Context
 
-1. **Loop incompleto no Ponto Humano 1 (HITL 1):** `WorkItemContext` já possuía `RequestSpecRevision(...)` (`AwaitingSpecApproval -> Draft`), mas `Factory.Cli` não expunha um comando `revise-spec` para revisar `spec.md`/`adr.md` com base em feedback humano e resubmeter atomicamente ao HITL 1.
-2. **Alucinação de contexto no `NativeGrillAgent`:** o agente podia fazer perguntas ou gerar Spec/ADR sem inspecionar previamente o workspace (ex.: confundir `.slnx` em XML com `.sln` legado em texto).
-3. **Ergonomia ruim na entrevista de terminal:** o agente combinava múltiplas sub-perguntas em uma única rodada e respondia em inglês mesmo quando a ideia/feedback do humano estava em português.
-4. **Silêncio absoluto durante chamadas ao LLM:** esperas de vários segundos em `grill`, `revise-spec` e `run` não davam sinal de vida no terminal.
-5. **Falha tardia por endpoint Azure malformado:** configurar `AZURE_OPENAI_ENDPOINT` com paths de API (`/openai/v1`, `/openai/deployments/...`, `/api/projects/...`) passava na validação de URI e só falhava depois com erro HTTP 404 pouco acionável.
+In the first real *dogfooding* of the `factory grill` command over the `Repo2Mermaid` guinea-pig repository (Milestone 3), five concrete UX, reliability and architectural-adherence defects showed up in local production:
 
-## Decisões
+1. **Incomplete loop at Human Checkpoint 1 (HITL 1):** `WorkItemContext` already had `RequestSpecRevision(...)` (`AwaitingSpecApproval -> Draft`), but `Factory.Cli` did not expose a `revise-spec` command to revise `spec.md`/`adr.md` based on human feedback and atomically resubmit to HITL 1.
+2. **Context hallucination in the `NativeGrillAgent`:** the agent could ask questions or generate a Spec/ADR without first inspecting the workspace (e.g. confusing an XML `.slnx` with a legacy text `.sln`).
+3. **Poor ergonomics in the terminal interview:** the agent combined multiple sub-questions in a single round and answered in English even when the human's idea/feedback was in Portuguese.
+4. **Absolute silence during LLM calls:** waits of several seconds in `grill`, `revise-spec` and `run` gave no sign of life in the terminal.
+5. **Late failure on a malformed Azure endpoint:** configuring `AZURE_OPENAI_ENDPOINT` with API paths (`/openai/v1`, `/openai/deployments/...`, `/api/projects/...`) passed URI validation and only failed later with a barely actionable HTTP 404 error.
 
-### 1. Comando `factory revise-spec` (Fechamento do Loop HITL 1)
-- Estender `GrillSessionRequest` em `Factory.Core` de forma 100% retrocompatível com 3 campos opcionais: `ExistingSpecMarkdown`, `ExistingAdrMarkdown` e `RevisionFeedback`.
-- Expor `revise-spec --workspace <dir> --state-dir <dir> --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]` em `Factory.Cli`:
-  - Valida Control Plane vs Data Plane (`ControlDataPlaneGuard`), existência do workspace, existência do `WorkItem` em estado `AwaitingSpecApproval` e existência dos arquivos `SpecPath`/`AdrPath` validados por `SafePathGuard`.
-  - Compartilha o mesmo loop interativo do `grill` (`/done`, `/cancel`, guard determinístico de `ForceFinalize`, `stdin`/`stdout`/`stderr` injetáveis).
-  - **Atomicidade:** apenas quando `finalDraft` converge com sucesso executa `RequestSpecRevision` (`AwaitingSpecApproval -> Draft`), grava os documentos atualizados via escrita atômica (arquivo temporário + `File.Move`), executa `SubmitForSpecApproval` (`Draft -> AwaitingSpecApproval`) e salva no `JsonFileWorkItemStore`. Em `/cancel`, timeout ou falha, nenhum arquivo ou estado é alterado.
+## Decision
 
-### 2. `NativeGrillAgent` Ancorado no Workspace, 1 Pergunta Atômica e Mesmo Idioma
-- Atualizar `DefaultSystemInstructions` e `BuildPrompt` do `NativeGrillAgent` para exigir:
-  1. **Inspeção read-only obrigatória** (`list_files` + `read_file` de arquivos estruturais como `.slnx`, `.sln`, `.csproj`, `package.json`, `README.md`) antes de perguntar ou redigir Spec/ADR — proibindo assumir stack ou formato sem leitura real.
-  2. **Mesmo idioma do usuário** (`InitialIdea` / `RevisionFeedback`) em perguntas, `spec_markdown`, `adr_markdown` e `summary`.
-  3. **Exatamente 1 pergunta curta e atômica por rodada** quando `status == "needs_more_info"`, com opções curtas e recomendação quando aplicável.
-  4. Em modo de revisão, injetar `ExistingSpecMarkdown`, `ExistingAdrMarkdown` e `RevisionFeedback` preservando decisões válidas e resolvendo integralmente o feedback humano.
-- Elevar o padrão de `--max-rounds` em `grill` e `revise-spec` de `5` para `8` para acomodar 1 pergunta curta por rodada.
+### 1. `factory revise-spec` Command (Closing the HITL 1 Loop)
+- Extend `GrillSessionRequest` in `Factory.Core` in a 100% backward-compatible way with 3 optional fields: `ExistingSpecMarkdown`, `ExistingAdrMarkdown` and `RevisionFeedback`.
+- Expose `revise-spec --workspace <dir> --state-dir <dir> --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]` in `Factory.Cli`:
+  - Validates Control Plane vs Data Plane (`ControlDataPlaneGuard`), existence of the workspace, existence of the `WorkItem` in the `AwaitingSpecApproval` state and existence of the `SpecPath`/`AdrPath` files validated by `SafePathGuard`.
+  - Shares the same interactive loop as `grill` (`/done`, `/cancel`, deterministic `ForceFinalize` guard, injectable `stdin`/`stdout`/`stderr`).
+  - **Atomicity:** only when `finalDraft` converges successfully does it run `RequestSpecRevision` (`AwaitingSpecApproval -> Draft`), write the updated documents via atomic writing (temporary file + `File.Move`), run `SubmitForSpecApproval` (`Draft -> AwaitingSpecApproval`) and save to the `JsonFileWorkItemStore`. On `/cancel`, timeout or failure, no file or state is changed.
 
-### 3. Indicador de Progresso em `stderr` (`CliProgressIndicator`)
-- Introduzir `CliProgressIndicator` em `Factory.Cli` baseado em `PeriodicTimer`, escrevendo atualizações periódicas exclusivamente em `stderr` (ex.: `[progress] Waiting for model... (3s)`) durante chamadas ao LLM em `grill`, `revise-spec` e `run`, com parada limpa via `IAsyncDisposable`.
-- Manter o intervalo configurável/injetável em `FactoryCliApp` (default `3s`) e não poluir `stdout` nem execuções offline `--stub`.
+### 2. Workspace-Grounded `NativeGrillAgent`, 1 Atomic Question and Same Language
+- Update the `NativeGrillAgent`'s `DefaultSystemInstructions` and `BuildPrompt` to require:
+  1. **Mandatory read-only inspection** (`list_files` + `read_file` of structural files such as `.slnx`, `.sln`, `.csproj`, `package.json`, `README.md`) before asking or drafting a Spec/ADR — forbidding assuming a stack or format without actually reading.
+  2. **Same language as the user** (`InitialIdea` / `RevisionFeedback`) in questions, `spec_markdown`, `adr_markdown` and `summary`.
+  3. **Exactly 1 short, atomic question per round** when `status == "needs_more_info"`, with short options and a recommendation when applicable.
+  4. In revision mode, inject `ExistingSpecMarkdown`, `ExistingAdrMarkdown` and `RevisionFeedback`, preserving valid decisions and fully resolving the human feedback.
+- Raise the `--max-rounds` default in `grill` and `revise-spec` from `5` to `8` to accommodate 1 short question per round.
 
-### 4. Fail-Fast de Endpoint em `AzureOpenAiOptions` e `AzureOpenAiChatClientFactory`
-- Rejeitar com `InvalidOperationException` (mapeada para `CliExitCodes.ConfigurationError`) qualquer `AZURE_OPENAI_ENDPOINT` cujo path contenha `/openai` (ex.: `/openai/v1`, `/openai/deployments/...`) ou `/api/projects`, orientando explicitamente a informar apenas a URL base do recurso (`https://<resource>.openai.azure.com/` ou `https://<resource>.cognitiveservices.azure.com/`).
+### 3. Progress Indicator on `stderr` (`CliProgressIndicator`)
+- Introduce `CliProgressIndicator` in `Factory.Cli` based on `PeriodicTimer`, writing periodic updates exclusively to `stderr` (e.g. `[progress] Waiting for model... (3s)`) during LLM calls in `grill`, `revise-spec` and `run`, with a clean stop via `IAsyncDisposable`.
+- Keep the interval configurable/injectable in `FactoryCliApp` (default `3s`) and do not pollute `stdout` or offline `--stub` runs.
 
-## Consequências
-- **Positivas:** O ciclo completo do Checkpoint 1 (`grill` -> `revise-spec` -> `approve-spec`) fecha de forma atômica na CLI; entrevistas ficam mais rápidas, naturais e ancoradas em fatos reais do repositório; esperas de rede dão retorno visual sem quebrar automação de `stdout`; erros de endpoint falham imediatamente com diagnóstico acionável.
-- **Trade-offs:** Entrevistas de 1 pergunta por vez podem consumir mais rodadas (mitigado pelo novo teto padrão de `8` rodadas e `/done`); a escrita atômica de dois arquivos (`spec` e `adr`) continua dependente do filesystem local (mitigada gravando ambos em arquivos temporários antes da substituição final).
+### 4. Endpoint Fail-Fast in `AzureOpenAiOptions` and `AzureOpenAiChatClientFactory`
+- Reject with `InvalidOperationException` (mapped to `CliExitCodes.ConfigurationError`) any `AZURE_OPENAI_ENDPOINT` whose path contains `/openai` (e.g. `/openai/v1`, `/openai/deployments/...`) or `/api/projects`, explicitly instructing to provide only the resource base URL (`https://<resource>.openai.azure.com/` or `https://<resource>.cognitiveservices.azure.com/`).
+
+## Consequences
+- **Positive:** The full Checkpoint 1 cycle (`grill` -> `revise-spec` -> `approve-spec`) closes atomically in the CLI; interviews become faster, more natural and grounded in real facts of the repository; network waits give visual feedback without breaking `stdout` automation; endpoint errors fail immediately with an actionable diagnosis.
+- **Trade-offs:** One-question-at-a-time interviews may consume more rounds (mitigated by the new default ceiling of `8` rounds and `/done`); the atomic writing of two files (`spec` and `adr`) remains dependent on the local filesystem (mitigated by writing both to temporary files before the final replacement).
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

@@ -1,47 +1,52 @@
-# ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, `CodingAgent` Ancorado + `delete_file`, `DiffSummary` Real e TUI `Spectre.Console`
+# ADR-007: Dogfooding Hardening — `Resume` Guidance, Responses API, Grounded `CodingAgent` + `delete_file`, Real `DiffSummary` and `Spectre.Console` TUI
 
-- **Status:** Aceita
-- **Data:** 2026-12-05
-- **Relacionadas:** ADR-001 (Fluxo e Topologia Base), ADR-003 (`NativeLlmCodingAgent` & ACI), ADR-004 (`Factory.Cli` Composition Root), ADR-005 (`IGrillAgent`), ADR-006 (Dogfooding Fixes)
+- **Status:** Accepted
+- **Date:** 2026-12-05
+- **Related:** ADR-001 (Base Flow and Topology), ADR-003 (`NativeLlmCodingAgent` & ACI), ADR-004 (`Factory.Cli` Composition Root), ADR-005 (`IGrillAgent`), ADR-006 (Dogfooding Fixes)
 
-## Contexto
-No *dogfooding* real ponta a ponta da `SoftwareFactory` gerando o `Repo2Mermaid` (Marco 3), quatro gargalos concretos apareceram durante execuções reais com modelos de fronteira:
+## Context
 
-1. **Perda da orientação humana no `resume`:** `WorkItemContext.ResumeFromEscalation(guidance, returnToSpecApproval: false)` zerava `LastFailureReason = null`, impedindo que `WorkflowEngine` entregasse o `--guidance` humano ao `ICodingAgent` em `AgentExecutionRequest.PreviousFailureSummary`.
-2. **Incompatibilidade com modelos exclusivos da Responses API:** modelos mais novos no Azure AI Foundry (ex.: `gpt-6-astra`) rejeitam a API legada de Chat Completions e exigem a **Responses API (`/openai/v1/responses`)**.
-3. **Agente de código sem contexto real da Spec/ADR nem ferramenta segura de deleção:** `NativeLlmCodingAgent` recebia apenas os caminhos `SpecPath`/`AdrPath` (podendo gerar stubs ou placeholders), não conseguia remover arquivos obsoletos/duplicados (ex.: conflito `MSB1011` entre múltiplos `.csproj`/`.sln`) sem `delete_file`, e `AcceptanceEvidence.DiffSummary` não refletia os arquivos reais modificados pelo agente.
-4. **Legibilidade ruim e opacidade no terminal:** perguntas longas quebravam sem *word-wrap* e esperas no LLM não exibiam qual ferramenta o agente estava executando em tempo real.
+In the real end-to-end *dogfooding* of `SoftwareFactory` generating `Repo2Mermaid` (Milestone 3), four concrete bottlenecks showed up during real runs with frontier models:
 
-## Decisões
+1. **Loss of human guidance on `resume`:** `WorkItemContext.ResumeFromEscalation(guidance, returnToSpecApproval: false)` reset `LastFailureReason = null`, preventing `WorkflowEngine` from delivering the human `--guidance` to the `ICodingAgent` in `AgentExecutionRequest.PreviousFailureSummary`.
+2. **Incompatibility with Responses-API-only models:** newer models in Azure AI Foundry (e.g. `gpt-6-astra`) reject the legacy Chat Completions API and require the **Responses API (`/openai/v1/responses`)**.
+3. **Coding agent without real Spec/ADR context and without a safe deletion tool:** `NativeLlmCodingAgent` received only the `SpecPath`/`AdrPath` paths (possibly generating stubs or placeholders), could not remove obsolete/duplicate files (e.g. an `MSB1011` conflict between multiple `.csproj`/`.sln`) without `delete_file`, and `AcceptanceEvidence.DiffSummary` did not reflect the real files modified by the agent.
+4. **Poor readability and opacity in the terminal:** long questions broke without *word-wrap* and LLM waits did not show which tool the agent was running in real time.
 
-### 1. Preservação de `--guidance` em `WorkItemContext.ResumeFromEscalation`
-- Quando `returnToSpecApproval == false`, `ResumeFromEscalation` grava `LastFailureReason = guidance.Trim()` (alinhado ao comportamento de `RequestChanges`), garantindo que `WorkflowEngine` injete o `--guidance` em `AgentExecutionRequest.PreviousFailureSummary` na tentativa seguinte.
-- Quando `returnToSpecApproval == true`, `LastFailureReason` permanece `null`.
+## Decision
 
-### 2. Suporte à Responses API (`/openai/v1/responses`) em `Factory.Agents/Providers`
-- Introduzir `AzureOpenAiApiMode` (`ChatCompletions` como padrão retrocompatível, e `Responses`) em `AzureOpenAiOptions`, configurável via variável de ambiente opcional `AZURE_OPENAI_API_MODE` (`chat` | `chat-completions` | `responses`), com erro acionável (`CliExitCodes.ConfigurationError`) para valores inválidos.
-- Em `AzureOpenAiChatClientFactory`:
-  - `ChatCompletions`: mantém `AzureOpenAIClient.GetChatClient(deployment).AsIChatClient()`.
-  - `Responses`: cria `OpenAI.Responses.ResponsesClient` apontando para `<endpoint>/openai/v1/` (suportando `ApiKeyCredential` e `DefaultAzureCredential` via `BearerTokenPolicy` com escopo `https://cognitiveservices.azure.com/.default`) e adapta para `IChatClient` via `.AsIChatClient(deployment)` (isolando `[Experimental("OPENAI001")]` com `#pragma` no escopo mínimo para manter 0 warnings).
+### 1. Preserving `--guidance` in `WorkItemContext.ResumeFromEscalation`
+- When `returnToSpecApproval == false`, `ResumeFromEscalation` writes `LastFailureReason = guidance.Trim()` (aligned with the behavior of `RequestChanges`), ensuring that `WorkflowEngine` injects the `--guidance` into `AgentExecutionRequest.PreviousFailureSummary` on the next attempt.
+- When `returnToSpecApproval == true`, `LastFailureReason` remains `null`.
 
-### 3. `NativeLlmCodingAgent` Ancorado + `delete_file` Seguro + `IProgress<string>` + `DiffSummary` Real
+### 2. Responses API Support (`/openai/v1/responses`) in `Factory.Agents/Providers`
+- Introduce `AzureOpenAiApiMode` (`ChatCompletions` as the backward-compatible default, and `Responses`) in `AzureOpenAiOptions`, configurable via the optional environment variable `AZURE_OPENAI_API_MODE` (`chat` | `chat-completions` | `responses`), with an actionable error (`CliExitCodes.ConfigurationError`) for invalid values.
+- In `AzureOpenAiChatClientFactory`:
+  - `ChatCompletions`: keeps `AzureOpenAIClient.GetChatClient(deployment).AsIChatClient()`.
+  - `Responses`: creates an `OpenAI.Responses.ResponsesClient` pointing to `<endpoint>/openai/v1/` (supporting `ApiKeyCredential` and `DefaultAzureCredential` via `BearerTokenPolicy` with scope `https://cognitiveservices.azure.com/.default`) and adapts it to `IChatClient` via `.AsIChatClient(deployment)` (isolating `[Experimental("OPENAI001")]` with `#pragma` in the minimal scope to keep 0 warnings).
+
+### 3. Grounded `NativeLlmCodingAgent` + Safe `delete_file` + `IProgress<string>` + Real `DiffSummary`
 - **`WorkspaceAciToolkit`:**
-  - Adiciona a 5ª ferramenta `delete_file` exclusivamente em `CreateTools()` (para `ICodingAgent`), protegida por `IWorkspacePathGuard` (bloqueando `.git/`, `bin/`, `obj/`, *path traversal*, *symlink escape* e diretórios) e registrando arquivos deletados em `ModifiedFiles`.
-  - Mantém `CreateReadOnlyTools()` (usado por `IGrillAgent`) estritamente com 2 ferramentas (`list_files`, `read_file`).
-  - Aceita `IProgress<string>?` opcional para emitir status vivos das ferramentas (`Reading ...`, `Editing ...`, `Writing ...`, `Deleting ...`, `Listing ...`).
-- **`NativeLlmCodingAgent` e `NativeGrillAgent`:**
-  - Aceitam `IProgress<string>?` opcional e reportam início de turnos do modelo e execução de ferramentas.
-  - `NativeLlmCodingAgent.BuildPrompt` lê com segurança via `IWorkspacePathGuard` (limitado por `MaxReadBytes`) e injeta diretamente no prompt o conteúdo real de `SpecPath` e `AdrPath` quando presentes no workspace.
-  - `NativeCodingAgentOptions.DefaultSystemInstructions` reforça implementação completa da Spec + testes reais (proibindo stubs/placeholders, downgrade de `TargetFramework` ou desabilitação/criação não solicitada de arquivos de solução/projeto) e instrui uso seguro de `delete_file`.
-- **`WorkflowEngine`:** acumula `ModifiedFiles` reportados pelo `ICodingAgent` e enriquece `AcceptanceEvidence.DiffSummary` com os arquivos realmente tocados na execução.
+  - Adds the 5th tool `delete_file` exclusively in `CreateTools()` (for `ICodingAgent`), protected by `IWorkspacePathGuard` (blocking `.git/`, `bin/`, `obj/`, *path traversal*, *symlink escape* and directories) and recording deleted files in `ModifiedFiles`.
+  - Keeps `CreateReadOnlyTools()` (used by `IGrillAgent`) strictly with 2 tools (`list_files`, `read_file`).
+  - Accepts an optional `IProgress<string>?` to emit live tool statuses (`Reading ...`, `Editing ...`, `Writing ...`, `Deleting ...`, `Listing ...`).
+- **`NativeLlmCodingAgent` and `NativeGrillAgent`:**
+  - Accept an optional `IProgress<string>?` and report the start of model turns and tool execution.
+  - `NativeLlmCodingAgent.BuildPrompt` safely reads via `IWorkspacePathGuard` (limited by `MaxReadBytes`) and injects the real content of `SpecPath` and `AdrPath` directly into the prompt when present in the workspace.
+  - `NativeCodingAgentOptions.DefaultSystemInstructions` reinforces complete implementation of the Spec + real tests (forbidding stubs/placeholders, downgrading `TargetFramework`, or disabling/unrequested creation of solution/project files) and instructs safe use of `delete_file`.
+- **`WorkflowEngine`:** accumulates the `ModifiedFiles` reported by the `ICodingAgent` and enriches `AcceptanceEvidence.DiffSummary` with the files actually touched during execution.
 
-### 4. Evolução da ADR-004 — TUI Legível com `Spectre.Console` Estritamente em `Factory.Cli`
-- **Evolução explícita da ADR-004:** `Spectre.Console` é permitido **exclusivamente em `Factory.Cli`** como biblioteca de apresentação TUI.
-  - Continua estritamente proibido referenciar SDKs de provedores de LLM (`Azure.AI.OpenAI`, `Azure.Identity`, `Microsoft.Extensions.AI.OpenAI`, `OpenAI`) em `Factory.Cli`.
-  - Os 4 projetos internos (`Factory.Core`, `Factory.Infrastructure`, `Factory.Agents`, `Factory.Orchestrator`) continuam proibidos de referenciar `Spectre.Console` (validado em `ArchitectureBoundaryTests`).
-- Em console interativo real (não redirecionado), `Factory.Cli` usa `Spectre.Console` com *spinner* na mesma linha (`Spinner.Known.Dots`), status vivo via `IProgress<string>` + segundos decorridos em `stderr`, *word-wrap* respeitando a largura do terminal e painéis legíveis para `grill`, `revise-spec`, `run` e `status`.
-- Quando executado com `TextWriter` injetado (testes xUnit) ou saída redirecionada, mantém saída plain-text 100% determinística sem códigos ANSI vazando em `stdout`.
+### 4. Evolution of ADR-004 — Readable TUI with `Spectre.Console` Strictly in `Factory.Cli`
+- **Explicit evolution of ADR-004:** `Spectre.Console` is allowed **exclusively in `Factory.Cli`** as a TUI presentation library.
+  - Referencing LLM provider SDKs (`Azure.AI.OpenAI`, `Azure.Identity`, `Microsoft.Extensions.AI.OpenAI`, `OpenAI`) in `Factory.Cli` remains strictly forbidden.
+  - The 4 internal projects (`Factory.Core`, `Factory.Infrastructure`, `Factory.Agents`, `Factory.Orchestrator`) remain forbidden from referencing `Spectre.Console` (validated in `ArchitectureBoundaryTests`).
+- In a real interactive (non-redirected) console, `Factory.Cli` uses `Spectre.Console` with a same-line *spinner* (`Spinner.Known.Dots`), live status via `IProgress<string>` + elapsed seconds on `stderr`, *word-wrap* respecting the terminal width and readable panels for `grill`, `revise-spec`, `run` and `status`.
+- When run with an injected `TextWriter` (xUnit tests) or redirected output, keeps 100% deterministic plain-text output with no ANSI codes leaking into `stdout`.
 
-## Consequências
-- **Positivas:** Escalonamentos humanos passam a guiar efetivamente a retomada do agente; modelos modernos que exigem Responses API funcionam via simples troca de env var; o agente de código trabalha ancorado no conteúdo real da Spec/ADR com capacidade de limpeza segura (`delete_file`) e rastreabilidade real no `DiffSummary`; a experiência no terminal fica clara e profissional sem sacrificar testabilidade determinística.
-- **Trade-offs:** Adiciona `Spectre.Console` como dependência de apresentação em `Factory.Cli` e aumenta o tamanho do prompt inicial do `NativeLlmCodingAgent` com o conteúdo de Spec/ADR (mitigado pelo teto configurável `MaxReadBytes`).
+## Consequences
+- **Positive:** Human escalations now effectively guide the agent's resumption; modern models that require the Responses API work via a simple env var change; the coding agent works grounded in the real content of the Spec/ADR with safe cleanup capability (`delete_file`) and real traceability in the `DiffSummary`; the terminal experience becomes clear and professional without sacrificing deterministic testability.
+- **Trade-offs:** Adds `Spectre.Console` as a presentation dependency in `Factory.Cli` and increases the size of the `NativeLlmCodingAgent`'s initial prompt with the Spec/ADR content (mitigated by the configurable `MaxReadBytes` ceiling).
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

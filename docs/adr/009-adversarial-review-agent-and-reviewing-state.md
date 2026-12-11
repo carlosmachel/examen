@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-07
-- **Deciders:** SoftwareFactory Architecture
+- **Related:** None
 
 ## Context
 
@@ -10,7 +10,7 @@ During real dogfooding against the `Repo2Mermaid` repository (branch `demo/fake-
 
 Deterministic verification is necessary, but it is blind to semantic spec compliance, placeholder/stub shortcuts, and trivial test suites. Relying solely on the coding agent to self-audit inside the same context window also suffers from *self-preference bias* and confirmation bias.
 
-## Decisions
+## Decision
 
 ### 1. Explicit `WorkItemState.Reviewing` State in the Deterministic FSM
 We introduce `WorkItemState.Reviewing` between `Verifying` and `EscalatedToHuman` in `Factory.Core.Domain.WorkItemState`:
@@ -51,8 +51,12 @@ In `Factory.Cli`:
 - When `Review` resolves to the exact same provider, model, endpoint, credentials, and API mode as `Coding`, the existing `IChatClient` instance is reused; otherwise a separate `IChatClient` is created and disposed cleanly in `finally`, enabling cross-model / cross-provider adversarial review (e.g., coding with one model and reviewing with a stronger or different vendor model).
 - `--skip-review` is supported as an explicit opt-out flag on `factory run`, and `ReviewSummary` is rendered in both `Spectre.Console` ANSI panels and plain-text output for `run` and `status`.
 
-## Trade-offs & Consequences
+## Consequences
 
 - **Extra LLM call on green verification:** Review runs only *after* deterministic `Verifying` passes, avoiding wasted review tokens on broken builds. Users can still opt out via `--skip-review`.
 - **Explicit opt-out (Pit of Success):** `WorkflowEngine` requires an explicit `IReviewAgent? reviewAgent` constructor parameter (no silent `= null` default), forcing every caller to either wire a reviewer or consciously pass `reviewAgent: null` (e.g., `--skip-review` or focused verifier unit tests). `AcceptanceEvidence.ReviewSummary` remains optional to preserve snapshot compatibility.
 - **Deterministic resilience:** Malformed/empty review JSON fails closed (`Succeeded = false`, `StopReason = Failed`), triggering a bounded retry or escalation rather than silently approving unverified code.
+
+## Verification Criteria
+
+Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.

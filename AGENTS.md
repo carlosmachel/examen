@@ -11,3 +11,4 @@ Before editing any file in this repository:
 5. Always verify both commands before reporting completion:
    - `dotnet build SoftwareFactory.slnx` (**0 Warnings, 0 Errors**)
    - `dotnet test SoftwareFactory.slnx --no-build` (**100% passing**)
+6. When writing or editing an ADR, follow `docs/adr/TEMPLATE.md` and the ADR rules in `docs/CODING-STANDARDS.md` section 6.
