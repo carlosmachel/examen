@@ -77,21 +77,40 @@ public sealed class WorkItemContextFsmTests
         item.BeginVerification();
         item.RecordVerificationFailure("Build error CS0103");
         Assert.Equal(WorkItemState.Implementing, item.State);
-        Assert.Equal(1, item.AttemptCount);
+        Assert.Equal(1, item.FailedAttemptCount);
 
         // Attempt 2 fails -> back to Implementing
         item.BeginVerification();
         item.RecordVerificationFailure("Test failed: ParserTests");
         Assert.Equal(WorkItemState.Implementing, item.State);
-        Assert.Equal(2, item.AttemptCount);
+        Assert.Equal(2, item.FailedAttemptCount);
 
         // Attempt 3 fails -> hits ceiling -> EscalatedToHuman
         item.BeginVerification();
         item.RecordVerificationFailure("Test failed again");
         Assert.Equal(WorkItemState.EscalatedToHuman, item.State);
-        Assert.Equal(3, item.AttemptCount);
+        Assert.Equal(3, item.FailedAttemptCount);
         Assert.True(item.IsWaitingForHuman);
         Assert.False(item.CanRunAutonomousStep);
+    }
+
+    [Fact]
+    public void VerificationFailsOnceThenPasses_FailedAttemptCountIsOneAndReachesAwaitingAcceptance()
+    {
+        var item = WorkItemContext.Create("WI-103B", "Passes on second attempt", maxAttempts: 3);
+        item.SubmitForSpecApproval("docs/specs/wi-103b.md", "docs/adr/001.md");
+        item.ApproveSpec();
+
+        item.BeginVerification();
+        item.RecordVerificationFailure("Build error CS0103");
+        Assert.Equal(WorkItemState.Implementing, item.State);
+        Assert.Equal(1, item.FailedAttemptCount);
+
+        item.BeginVerification();
+        item.RecordVerificationSuccess(ValidEvidence());
+
+        Assert.Equal(WorkItemState.AwaitingAcceptance, item.State);
+        Assert.Equal(1, item.FailedAttemptCount);
     }
 
     [Theory]
@@ -118,7 +137,7 @@ public sealed class WorkItemContextFsmTests
     }
 
     [Fact]
-    public void ResumeFromEscalation_ResetsAttemptCountAndReturnsToRequestedState()
+    public void ResumeFromEscalation_ResetsFailedAttemptCountAndReturnsToRequestedState()
     {
         var item = WorkItemContext.Create("WI-105", "Escalation resume", maxAttempts: 1);
         item.SubmitForSpecApproval("docs/specs/wi-105.md", "docs/adr/001.md");
@@ -129,7 +148,7 @@ public sealed class WorkItemContextFsmTests
 
         item.ResumeFromEscalation("Use invariant culture when parsing XML.", returnToSpecApproval: false);
         Assert.Equal(WorkItemState.Implementing, item.State);
-        Assert.Equal(0, item.AttemptCount);
+        Assert.Equal(0, item.FailedAttemptCount);
         Assert.Equal("Use invariant culture when parsing XML.", item.LastFailureReason);
 
         // Escalate again and return to HITL 1
@@ -154,7 +173,7 @@ public sealed class WorkItemContextFsmTests
 
         Assert.Equal(WorkItemState.Implementing, item.State);
         Assert.Null(item.Evidence);
-        Assert.Equal(0, item.AttemptCount);
+        Assert.Equal(0, item.FailedAttemptCount);
         Assert.Equal("Include legend in Mermaid output.", item.LastFailureReason);
     }
 

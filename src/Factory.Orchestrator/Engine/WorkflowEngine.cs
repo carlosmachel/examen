@@ -75,7 +75,7 @@ public sealed class WorkflowEngine
         HashSet<string> accumulatedModifiedFiles,
         CancellationToken cancellationToken)
     {
-        var attemptNumber = context.AttemptCount + 1;
+        var attemptNumber = context.FailedAttemptCount + 1;
         var startedAtUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         using var activity = StartStageActivity("factory.implementing", context.Id, attemptNumber, role: "coding");
@@ -125,7 +125,7 @@ public sealed class WorkflowEngine
         HashSet<string> accumulatedModifiedFiles,
         CancellationToken cancellationToken)
     {
-        var attemptNumber = context.AttemptCount + 1;
+        var attemptNumber = context.FailedAttemptCount + 1;
         var startedAtUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         using var activity = StartStageActivity("factory.verifying", context.Id, attemptNumber, role: "verifier");
@@ -192,7 +192,7 @@ public sealed class WorkflowEngine
             return;
         }
 
-        var attemptNumber = context.AttemptCount + 1;
+        var attemptNumber = context.FailedAttemptCount + 1;
         var startedAtUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         using var activity = StartStageActivity("factory.reviewing", context.Id, attemptNumber, role: "review");

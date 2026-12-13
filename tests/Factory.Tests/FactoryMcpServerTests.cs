@@ -424,7 +424,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         Assert.Equal(WorkItemState.AwaitingAcceptance, stillWaiting.State);
     }
 
-    // Regression: request_changes/resume reset AttemptCount, so without the HITL guard an autonomous client
+    // Regression: request_changes/resume reset FailedAttemptCount, so without the HITL guard an autonomous client
     // could loop run -> EscalatedToHuman -> resume -> run and defeat MaxAttempts.
     [Fact]
     public async Task HitlAntiBypass_RequestChangesAndResume_RequireConfirmation_WithoutMutatingFsm()
@@ -461,7 +461,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
         var item = (await store.LoadAsync(id))!;
         Assert.Equal(WorkItemState.Implementing, item.State);
-        Assert.Equal(0, item.AttemptCount);
+        Assert.Equal(0, item.FailedAttemptCount);
         Assert.Equal("mcp:carlos", item.TransitionHistory[^1].Actor);
 
         item.BeginVerification("stub");
@@ -483,7 +483,7 @@ public sealed class FactoryMcpServerTests : IDisposable
         Assert.False(allowedResume.IsError ?? false);
         var resumed = (await store.LoadAsync(id))!;
         Assert.Equal(WorkItemState.Implementing, resumed.State);
-        Assert.Equal(0, resumed.AttemptCount);
+        Assert.Equal(0, resumed.FailedAttemptCount);
         Assert.Equal("mcp:carlos", resumed.TransitionHistory[^1].Actor);
     }
 

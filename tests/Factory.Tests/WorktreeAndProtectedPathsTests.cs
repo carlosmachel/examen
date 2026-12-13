@@ -742,7 +742,7 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
               "id": "WI-LEGACY-01",
               "title": "Legacy Snapshot",
               "state": "Implementing",
-              "attemptCount": 0,
+              "failedAttemptCount": 0,
               "maxAttempts": 3,
               "specPath": "docs/specs/legacy.md",
               "adrPath": "docs/adr/legacy.md",

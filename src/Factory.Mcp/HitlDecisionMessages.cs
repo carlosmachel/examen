@@ -49,7 +49,7 @@ internal static class HitlDecisionMessages
             "factory_request_changes",
             item,
             WorkItemState.Implementing,
-            $"RESETS the attempt counter ({item.AttemptCount} -> 0), discards the current evidence and sends this feedback to the next attempt: \"{feedback}\".");
+            $"RESETS the failed-attempt counter ({item.FailedAttemptCount} -> 0), discards the current evidence and sends this feedback to the next attempt: \"{feedback}\".");
     }
 
     public static string Resume(WorkItemContext item, string guidance, bool returnToSpecApproval)
@@ -61,7 +61,7 @@ internal static class HitlDecisionMessages
             "factory_resume",
             item,
             target,
-            $"RESETS the attempt counter ({item.AttemptCount} -> 0){specNote}, with this guidance: \"{guidance}\".");
+            $"RESETS the failed-attempt counter ({item.FailedAttemptCount} -> 0){specNote}, with this guidance: \"{guidance}\".");
     }
 
     public static string Reject(WorkItemContext item, string reason)

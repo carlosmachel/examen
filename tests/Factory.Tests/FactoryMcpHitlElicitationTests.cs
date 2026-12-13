@@ -562,7 +562,7 @@ public sealed class FactoryMcpHitlElicitationTests : IDisposable
         await AssertFsmUnchangedAsync(before);
     }
 
-    // Regression for the ADR-012 bypass: without a human, resume/request_changes would reset AttemptCount and let an
+    // Regression for the ADR-012 bypass: without a human, resume/request_changes would reset FailedAttemptCount and let an
     // autonomous client loop past MaxAttempts.
     [Theory]
     [InlineData(McpProtocolEras.Legacy)]
@@ -575,8 +575,8 @@ public sealed class FactoryMcpHitlElicitationTests : IDisposable
         await _seeder.SeedAwaitingAcceptanceAsync(acceptanceId);
         var escalatedBefore = await CaptureAsync(escalatedId);
         var acceptanceBefore = await CaptureAsync(acceptanceId);
-        Assert.Equal(1, escalatedBefore.Item.AttemptCount);
-        Assert.Equal(1, acceptanceBefore.Item.AttemptCount);
+        Assert.Equal(1, escalatedBefore.Item.FailedAttemptCount);
+        Assert.Equal(1, acceptanceBefore.Item.FailedAttemptCount);
 
         await using var session = await HitlRpcSession.StartAsync(
             new HitlClientProfile(era, ElicitationSupport.Form, HitlAnswers.Decline()));
@@ -731,7 +731,7 @@ public sealed class FactoryMcpHitlElicitationTests : IDisposable
         Assert.Equal(before.Json, await File.ReadAllTextAsync(_seeder.WorkItemFile(before.Id)));
         var after = await _seeder.LoadAsync(before.Id);
         Assert.Equal(before.Item.State, after.State);
-        Assert.Equal(before.Item.AttemptCount, after.AttemptCount);
+        Assert.Equal(before.Item.FailedAttemptCount, after.FailedAttemptCount);
         Assert.Equal(before.Item.Evidence, after.Evidence);
         Assert.Equal(before.Item.TransitionHistory, after.TransitionHistory);
     }
@@ -805,8 +805,8 @@ public sealed class FactoryMcpHitlElicitationTests : IDisposable
         ApproveSpec => [WorkItemId, "Transition: AwaitingSpecApproval -> Implementing", "docs/spec.md", "docs/adr.md"],
         Accept => [WorkItemId, "Transition: AwaitingAcceptance -> Accepted", "MERGES", $"factory/{WorkItemId}", _repoRoot],
         Reject => [WorkItemId, "Transition: AwaitingAcceptance -> Rejected", "DELETES worktree", _worktreeDir, $"factory/{WorkItemId}", RejectReason],
-        RequestChanges => [WorkItemId, "Transition: AwaitingAcceptance -> Implementing", "RESETS the attempt counter (1 -> 0)", Feedback],
-        Resume => [WorkItemId, "Transition: EscalatedToHuman -> Implementing", "RESETS the attempt counter (1 -> 0)", Guidance],
+        RequestChanges => [WorkItemId, "Transition: AwaitingAcceptance -> Implementing", "RESETS the failed-attempt counter (1 -> 0)", Feedback],
+        Resume => [WorkItemId, "Transition: EscalatedToHuman -> Implementing", "RESETS the failed-attempt counter (1 -> 0)", Guidance],
         _ =>
         [
             WorkItemId,

@@ -87,4 +87,26 @@ public sealed class SafePathGuardAndPersistenceTests : IDisposable
         var tempFiles = Directory.GetFiles(_tempRoot, "*.tmp");
         Assert.Empty(tempFiles);
     }
+
+    [Fact]
+    public async Task JsonFileWorkItemStore_SerializesFailedAttemptCountAndRoundTrips()
+    {
+        var store = new JsonFileWorkItemStore(_tempRoot);
+        var item = WorkItemContext.Create("WI-201", "Failed attempt counter persistence", maxAttempts: 3);
+        item.SubmitForSpecApproval("docs/specs/wi-201.md", "docs/adr/001.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("Build error CS0103");
+
+        await store.SaveAsync(item);
+
+        var json = await File.ReadAllTextAsync(Path.Combine(_tempRoot, "WI-201.json"));
+        Assert.Contains("\"failedAttemptCount\": 1", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"attemptCount\"", json, StringComparison.Ordinal);
+
+        var loaded = await store.LoadAsync("WI-201");
+        Assert.NotNull(loaded);
+        Assert.Equal(1, loaded.FailedAttemptCount);
+        Assert.Equal(WorkItemState.Implementing, loaded.State);
+    }
 }

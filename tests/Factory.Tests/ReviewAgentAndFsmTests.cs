@@ -71,23 +71,23 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
     {
         var item = CreateImplementingWorkItem("WI-REV-FSM-02", maxAttempts: 2);
 
-        // Attempt 1 rejected in Reviewing -> Implementing (AttemptCount = 1)
+        // Attempt 1 rejected in Reviewing -> Implementing (FailedAttemptCount = 1)
         item.BeginVerification();
         item.BeginReview(CreateCompleteEvidence());
         item.RecordReviewRejected("Fake stub detected in Parser.cs");
 
         Assert.Equal(WorkItemState.Implementing, item.State);
-        Assert.Equal(1, item.AttemptCount);
+        Assert.Equal(1, item.FailedAttemptCount);
         Assert.Equal("Fake stub detected in Parser.cs", item.LastFailureReason);
         Assert.Null(item.Evidence);
 
-        // Attempt 2 rejected in Reviewing -> EscalatedToHuman (AttemptCount = 2)
+        // Attempt 2 rejected in Reviewing -> EscalatedToHuman (FailedAttemptCount = 2)
         item.BeginVerification();
         item.BeginReview(CreateCompleteEvidence());
         item.RecordReviewRejected("Empty test UnitTest1.Test1 still present");
 
         Assert.Equal(WorkItemState.EscalatedToHuman, item.State);
-        Assert.Equal(2, item.AttemptCount);
+        Assert.Equal(2, item.FailedAttemptCount);
         Assert.Equal("Empty test UnitTest1.Test1 still present", item.LastFailureReason);
         Assert.Null(item.Evidence);
     }
@@ -120,7 +120,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         var finalContext = await engine.RunAutonomousLoopAsync(item.Id);
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, finalContext.State);
-        Assert.Equal(0, finalContext.AttemptCount);
+        Assert.Equal(0, finalContext.FailedAttemptCount);
         Assert.NotNull(finalContext.Evidence?.ReviewSummary);
         Assert.Contains("All spec requirements implemented and tested.", finalContext.Evidence.ReviewSummary);
         Assert.Contains("Warnings (1)", finalContext.Evidence.ReviewSummary);
@@ -163,7 +163,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         var finalContext = await engine.RunAutonomousLoopAsync(item.Id);
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, finalContext.State);
-        Assert.Equal(1, finalContext.AttemptCount);
+        Assert.Equal(1, finalContext.FailedAttemptCount);
         Assert.Equal(2, codingAgent.Requests.Count);
         Assert.Null(codingAgent.Requests[0].PreviousFailureSummary);
         Assert.NotNull(codingAgent.Requests[1].PreviousFailureSummary);
@@ -191,7 +191,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         var escalated = await engine.RunAutonomousLoopAsync(item.Id);
 
         Assert.Equal(WorkItemState.EscalatedToHuman, escalated.State);
-        Assert.Equal(2, escalated.AttemptCount);
+        Assert.Equal(2, escalated.FailedAttemptCount);
         Assert.Contains("Trivial test", escalated.LastFailureReason);
         Assert.Null(escalated.Evidence);
     }

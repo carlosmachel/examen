@@ -285,7 +285,7 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
         var finalContext = await engine.RunAutonomousLoopAsync(item.Id);
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, finalContext.State);
-        Assert.Equal(1, finalContext.AttemptCount);
+        Assert.Equal(1, finalContext.FailedAttemptCount);
         Assert.Equal(2, seenPrompts.Count);
         Assert.Contains("Expected v2 in app.txt", seenPrompts[1]);
         Assert.Equal("v2", await File.ReadAllTextAsync(Path.Combine(_workspaceRoot, "app.txt")));

@@ -42,7 +42,7 @@ static async Task RunHappyPathWithRetryAsync(JsonFileWorkItemStore store, ICodin
 
     var engine = new WorkflowEngine(store, agent, verifier, reviewAgent: null);
     var paused = await engine.RunAutonomousLoopAsync(item.Id);
-    Console.WriteLine($"[Loop Paused] State: {paused.State}, Attempts: {paused.AttemptCount}/{paused.MaxAttempts}, Evidence OK: {paused.Evidence?.IsSufficientForAcceptance}");
+    Console.WriteLine($"[Loop Paused] State: {paused.State}, Failed attempts: {paused.FailedAttemptCount}/{paused.MaxAttempts}, Evidence OK: {paused.Evidence?.IsSufficientForAcceptance}");
 
     // Simulate process reload for HITL 2 final acceptance
     var loadedForAcceptance = (await store.LoadAsync(item.Id))!;
@@ -70,7 +70,7 @@ static async Task RunEscalationAndResumeAsync(JsonFileWorkItemStore store, ICodi
 
     var engine = new WorkflowEngine(store, agent, verifier, reviewAgent: null);
     var escalated = await engine.RunAutonomousLoopAsync(item.Id);
-    Console.WriteLine($"[Auto Ceiling Reached] State: {escalated.State}, Attempts: {escalated.AttemptCount}/{escalated.MaxAttempts}");
+    Console.WriteLine($"[Auto Ceiling Reached] State: {escalated.State}, Failed attempts: {escalated.FailedAttemptCount}/{escalated.MaxAttempts}");
 
     // Reload from disk after human inspects failure and provides guidance
     var resumed = (await store.LoadAsync(item.Id))!;

@@ -306,7 +306,7 @@ internal sealed class HitlWorkItemSeeder
         return item;
     }
 
-    // One failed attempt before passing verification, so AttemptCount is non-zero and a reset would be visible.
+    // One failed attempt before passing verification, so FailedAttemptCount is non-zero and a reset would be visible.
     public async Task<WorkItemContext> SeedAwaitingAcceptanceAsync(string id, WorkspaceIsolationInfo? isolation = null)
     {
         var item = WorkItemContext.Create(id, $"HITL item {id}");

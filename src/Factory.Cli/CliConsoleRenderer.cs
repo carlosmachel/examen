@@ -171,7 +171,7 @@ internal sealed class CliConsoleRenderer
         table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(result.Id)}[/]");
         table.AddRow("[grey]Mode[/]", useStub ? "stub" : "native-llm");
         table.AddRow("[grey]State[/]", $"[bold {stateColor}]{result.State}[/]");
-        table.AddRow("[grey]Attempts[/]", $"{result.AttemptCount}/{result.MaxAttempts}");
+        table.AddRow("[grey]Failed attempts[/]", $"{result.FailedAttemptCount}/{result.MaxAttempts}");
         AddAnsiIsolationRows(table, result.WorkspaceIsolation);
 
         if (result.Evidence is not null)
@@ -201,7 +201,7 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync($"Run finished for '{result.Id}'.").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  Mode:     {(useStub ? "stub" : "native-llm")}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  State:    {result.State}").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"  Attempts: {result.AttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  Failed attempts: {result.FailedAttemptCount}/{result.MaxAttempts}").ConfigureAwait(false);
         await WritePlainIsolationAsync(result.WorkspaceIsolation, indent: "  ").ConfigureAwait(false);
 
         if (result.Evidence is not null)
@@ -221,7 +221,7 @@ internal sealed class CliConsoleRenderer
         var table = CreateKeyValueTable();
         table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(item.Id)}[/] — {Markup.Escape(item.Title)}");
         table.AddRow("[grey]State[/]", $"[bold cyan]{item.State}[/]");
-        table.AddRow("[grey]Attempts[/]", $"{item.AttemptCount}/{item.MaxAttempts}");
+        table.AddRow("[grey]Failed attempts[/]", $"{item.FailedAttemptCount}/{item.MaxAttempts}");
         table.AddRow("[grey]SpecPath[/]", Markup.Escape(item.SpecPath ?? "(none)"));
         table.AddRow("[grey]AdrPath[/]", Markup.Escape(item.AdrPath ?? "(none)"));
         table.AddRow("[grey]Targets[/]", Markup.Escape(targetsSummary));
@@ -253,7 +253,7 @@ internal sealed class CliConsoleRenderer
     {
         await _stdout.WriteLineAsync($"WorkItem: {item.Id} - {item.Title}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"State:    {item.State}").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"Attempts: {item.AttemptCount}/{item.MaxAttempts}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"Failed attempts: {item.FailedAttemptCount}/{item.MaxAttempts}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"SpecPath: {item.SpecPath ?? "(none)"}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"AdrPath:  {item.AdrPath ?? "(none)"}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"Targets:  {targetsSummary}").ConfigureAwait(false);

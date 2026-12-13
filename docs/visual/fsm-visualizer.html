@@ -676,7 +676,7 @@
           <text id="lbl-Implementing-Verifying" class="edge-label" x="434" y="72">BeginVerification</text>
 
           <path id="edge-Verifying-Implementing" class="edge-path" d="M 514 134 C 488 176, 462 176, 436 134" marker-end="url(#arrow)" />
-          <text id="lbl-Verifying-Implementing" class="edge-label" x="428" y="184">Fail (attempts &lt; 3)</text>
+          <text id="lbl-Verifying-Implementing" class="edge-label" x="428" y="184">Fail (failed attempts &lt; 3)</text>
 
           <path id="edge-Verifying-EscalatedToHuman" class="edge-path" d="M 564 148 L 564 352" marker-end="url(#arrow)" />
           <text id="lbl-Verifying-EscalatedToHuman" class="edge-label" x="572" y="256">Fail (3/3)</text>
@@ -874,7 +874,7 @@
         file: "src/Factory.Core/Domain/WorkItemContext.cs",
         method: "Create()",
         html: `public const int DefaultMaxAttempts = 3;\n` +
-              `<span class="hl-line">state: WorkItemState.Draft, attemptCount: 0, maxAttempts: 3</span>` +
+              `<span class="hl-line">state: WorkItemState.Draft, failedAttemptCount: 0, maxAttempts: 3</span>` +
               `isSpecApproved: false;`
       },
       submitSpec: {
@@ -902,16 +902,16 @@
       failRetry: {
         file: "src/Factory.Core/Domain/WorkItemContext.cs",
         method: "RecordVerificationFailure()",
-        html: `<span class="hl-line">AttemptCount++; // ainda abaixo do teto (&lt; 3)</span>` +
+        html: `<span class="hl-line">FailedAttemptCount++; // ainda abaixo do teto (&lt; 3)</span>` +
               `LastFailureReason = failureReason;\n` +
-              `if (AttemptCount >= MaxAttempts) { ... }\n` +
+              `if (FailedAttemptCount >= MaxAttempts) { ... }\n` +
               `<span class="hl-line">TransitionTo(WorkItemState.Implementing, ...); // tenta de novo</span>`
       },
       failEscalate: {
         file: "src/Factory.Core/Domain/WorkItemContext.cs",
         method: "RecordVerificationFailure() — TETO!",
-        html: `<span class="hl-line danger">AttemptCount++; // chegou em 3!</span>` +
-              `<span class="hl-line danger">if (AttemptCount >= MaxAttempts) // 3 >= 3 → TRUE</span>` +
+        html: `<span class="hl-line danger">FailedAttemptCount++; // chegou em 3!</span>` +
+              `<span class="hl-line danger">if (FailedAttemptCount >= MaxAttempts) // 3 >= 3 → TRUE</span>` +
               `<span class="hl-line danger">  TransitionTo(WorkItemState.EscalatedToHuman, ...);</span>` +
               `// WorkflowEngine vê CanRunAutonomousStep == false e PARA o while!`
       },
@@ -919,7 +919,7 @@
         file: "src/Factory.Core/Domain/WorkItemContext.cs",
         method: "ResumeFromEscalation()",
         html: `EnsureState(WorkItemState.EscalatedToHuman, WorkItemState.Implementing);\n` +
-              `<span class="hl-line hitl">AttemptCount = 0; // zera o contador para novo orçamento de 3</span>` +
+              `<span class="hl-line hitl">FailedAttemptCount = 0; // zera o contador para novo orçamento de 3</span>` +
               `<span class="hl-line hitl">TransitionTo(WorkItemState.Implementing, guidance);</span>`
       },
       verifyPass: {
@@ -963,7 +963,7 @@
       const steps = [];
       let s = {
         id: "WI-002", title: "Handle cyclic project references",
-        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        state: "Draft", failedAttemptCount: 0, maxAttempts: 3,
         specPath: null, adrPath: null, isSpecApproved: false,
         lastFailureReason: null, evidence: null, transitionHistory: []
       };
@@ -984,7 +984,7 @@
       pushStep({
         record: false, chip: "0. Início", actor: "system", color: "#a1a1aa", code: CODE.create,
         headline: "Item criado em Draft",
-        desc: "O WorkItem nasce em Draft com AttemptCount = 0 e MaxAttempts = 3. O loop autônomo NÃO pode rodar porque IsSpecApproved é false."
+        desc: "O WorkItem nasce em Draft com FailedAttemptCount = 0 e MaxAttempts = 3. O loop autônomo NÃO pode rodar porque IsSpecApproved é false."
       });
 
       pushStep({
@@ -1007,10 +1007,10 @@
 
       pushStep({
         chip: "4. Falha 1", actor: "orchestrator", color: "#38bdf8", code: CODE.failRetry,
-        headline: "Falha #1 (AttemptCount = 1/3) → Volta p/ Implementing",
+        headline: "Falha #1 (FailedAttemptCount = 1/3) → Volta p/ Implementing",
         reason: "Attempt 1 failed: cycle detection stack overflow.",
-        desc: "A verificação falhou. AttemptCount sobe para 1. Como 1 < 3, o teto NÃO foi atingido: a FSM retorna para Implementing com o erro em LastFailureReason."
-      }, st => { st.attemptCount = 1; st.lastFailureReason = "Attempt 1 failed: cycle detection stack overflow."; st.state = "Implementing"; });
+        desc: "A verificação falhou. FailedAttemptCount sobe para 1. Como 1 < 3, o teto NÃO foi atingido: a FSM retorna para Implementing com o erro em LastFailureReason."
+      }, st => { st.failedAttemptCount = 1; st.lastFailureReason = "Attempt 1 failed: cycle detection stack overflow."; st.state = "Implementing"; });
 
       pushStep({
         chip: "5. Tent. 2", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
@@ -1020,10 +1020,10 @@
 
       pushStep({
         chip: "6. Falha 2", actor: "orchestrator", color: "#f59e0b", code: CODE.failRetry,
-        headline: "Falha #2 (AttemptCount = 2/3) → Última chance",
+        headline: "Falha #2 (FailedAttemptCount = 2/3) → Última chance",
         reason: "Attempt 2 failed: missing visited node set.",
-        desc: "AttemptCount sobe para 2. Como 2 < 3, volta para Implementing mais uma vez. Agora o medidor fica amarelo: próxima falha dispara o Circuit Breaker."
-      }, st => { st.attemptCount = 2; st.lastFailureReason = "Attempt 2 failed: missing visited node set."; st.state = "Implementing"; });
+        desc: "FailedAttemptCount sobe para 2. Como 2 < 3, volta para Implementing mais uma vez. Agora o medidor fica amarelo: próxima falha dispara o Circuit Breaker."
+      }, st => { st.failedAttemptCount = 2; st.lastFailureReason = "Attempt 2 failed: missing visited node set."; st.state = "Implementing"; });
 
       pushStep({
         chip: "7. Tent. 3", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
@@ -1033,17 +1033,17 @@
 
       pushStep({
         chip: "8. TETO 3/3!", actor: "orchestrator", color: "#f43f5e", code: CODE.failEscalate,
-        headline: "STOP! AttemptCount == 3 → EscalatedToHuman",
+        headline: "STOP! FailedAttemptCount == 3 → EscalatedToHuman",
         reason: "Reached MaxAttempts (3). Last failure: output graph order unstable.",
-        desc: "A 3ª falha faz AttemptCount >= MaxAttempts (3 >= 3). A FSM muda para EscalatedToHuman, CanRunAutonomousStep vira false e o while do WorkflowEngine PARA e salva o JSON no disco!"
-      }, st => { st.attemptCount = 3; st.lastFailureReason = "Attempt 3 failed: output graph order unstable."; st.state = "EscalatedToHuman"; });
+        desc: "A 3ª falha faz FailedAttemptCount >= MaxAttempts (3 >= 3). A FSM muda para EscalatedToHuman, CanRunAutonomousStep vira false e o while do WorkflowEngine PARA e salva o JSON no disco!"
+      }, st => { st.failedAttemptCount = 3; st.lastFailureReason = "Attempt 3 failed: output graph order unstable."; st.state = "EscalatedToHuman"; });
 
       pushStep({
         chip: "9. Retomada", actor: "carlos", color: "#38bdf8", code: CODE.resume,
         headline: "Humano destrava (ResumeFromEscalation) e zera 0/3",
         reason: "Human resumed: Sort nodes deterministically by project name.",
-        desc: "O humano analisa o erro, dá orientação técnica e chama ResumeFromEscalation. Isso ZERA AttemptCount para 0/3 e devolve o item para Implementing."
-      }, st => { st.attemptCount = 0; st.lastFailureReason = null; st.state = "Implementing"; });
+        desc: "O humano analisa o erro, dá orientação técnica e chama ResumeFromEscalation. Isso ZERA FailedAttemptCount para 0/3 e devolve o item para Implementing."
+      }, st => { st.failedAttemptCount = 0; st.lastFailureReason = null; st.state = "Implementing"; });
 
       pushStep({
         chip: "10. Verif.", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify,
@@ -1073,7 +1073,7 @@
       const steps = [];
       let s = {
         id: "WI-001", title: "Repo2Mermaid CLI bootstrap",
-        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        state: "Draft", failedAttemptCount: 0, maxAttempts: 3,
         specPath: null, adrPath: null, isSpecApproved: false,
         lastFailureReason: null, evidence: null, transitionHistory: []
       };
@@ -1095,7 +1095,7 @@
       pushStep({ chip: "1. Spec", actor: "human", color: "#f59e0b", code: CODE.submitSpec, headline: "Submete Spec + ADR → HITL 1", desc: "Fica parado em AwaitingSpecApproval aguardando aprovação humana." }, st => { st.specPath = "docs/specs/repo2mermaid.md"; st.adrPath = "docs/adr/001.md"; st.state = "AwaitingSpecApproval"; });
       pushStep({ chip: "2. HITL 1", actor: "carlos", color: "#f59e0b", code: CODE.approveSpec, headline: "HITL 1 aprovado → Implementing", desc: "Humano aprova a Spec/ADR. O loop autônomo inicia." }, st => { st.isSpecApproved = true; st.state = "Implementing"; });
       pushStep({ chip: "3. Verif. 1", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify, headline: "Agente entrega tentativa 1 → Verifying", desc: "Gate de SO roda dotnet build e dotnet test." }, st => { st.state = "Verifying"; });
-      pushStep({ chip: "4. Retry", actor: "orchestrator", color: "#38bdf8", code: CODE.failRetry, headline: "Falha 1/3 → Auto-retry em Implementing", reason: "1 assertion failed on .slnx parser.", desc: "AttemptCount vai para 1/3. Como é menor que 3, o loop tenta corrigir sozinho sem incomodar o humano." }, st => { st.attemptCount = 1; st.lastFailureReason = "1 assertion failed on .slnx parser."; st.state = "Implementing"; });
+      pushStep({ chip: "4. Retry", actor: "orchestrator", color: "#38bdf8", code: CODE.failRetry, headline: "Falha 1/3 → Auto-retry em Implementing", reason: "1 assertion failed on .slnx parser.", desc: "FailedAttemptCount vai para 1/3. Como é menor que 3, o loop tenta corrigir sozinho sem incomodar o humano." }, st => { st.failedAttemptCount = 1; st.lastFailureReason = "1 assertion failed on .slnx parser."; st.state = "Implementing"; });
       pushStep({ chip: "5. Verif. 2", actor: "orchestrator", color: "#38bdf8", code: CODE.beginVerify, headline: "Agente corrige (tentativa 2) → Verifying", desc: "Nova rodada do verificador determinístico." }, st => { st.state = "Verifying"; });
       pushStep({ chip: "6. HITL 2", actor: "orchestrator", color: "#10b981", code: CODE.verifyPass, headline: "Passou com evidência completa → HITL 2", desc: "Loop autônomo pausa em AwaitingAcceptance com build, testes, diff e execução verdes." }, st => { st.evidence = { buildSucceeded: true, testsSucceeded: true, diffSummary: "1 file changed", executionOutput: "exit code 0", collectedAtUtc: new Date().toISOString() }; st.state = "AwaitingAcceptance"; });
       pushStep({ chip: "7. Aceito", actor: "carlos", color: "#10b981", code: CODE.accept, headline: "HITL 2 aceito → Accepted", desc: "Humano valida a evidência e finaliza o WorkItem." }, st => { st.state = "Accepted"; });
@@ -1230,18 +1230,18 @@
       document.getElementById("code-snippet").innerHTML = codeObj.html;
 
       // Gauge
-      document.getElementById("attempt-num").textContent = `${snap.attemptCount} / ${snap.maxAttempts}`;
+      document.getElementById("attempt-num").textContent = `${snap.failedAttemptCount} / ${snap.maxAttempts}`;
       for (let i = 1; i <= 3; i++) {
         const slot = document.getElementById(`slot-${i}`);
         slot.className = "slot";
-        if (i <= snap.attemptCount) {
-          slot.classList.add(snap.attemptCount >= 3 ? "u3" : snap.attemptCount === 2 ? "u2" : "u1");
+        if (i <= snap.failedAttemptCount) {
+          slot.classList.add(snap.failedAttemptCount >= 3 ? "u3" : snap.failedAttemptCount === 2 ? "u2" : "u1");
         }
       }
 
       const ct = document.getElementById("circuit-text");
       if (snap.state === "EscalatedToHuman") ct.innerHTML = `<strong style="color:#fda4af">🛑 ABERTO — Pausou no teto 3/3</strong>`;
-      else if (snap.attemptCount === 2) ct.innerHTML = `<span style="color:#fcd34d">⚠️ Próxima falha dispara o teto!</span>`;
+      else if (snap.failedAttemptCount === 2) ct.innerHTML = `<span style="color:#fcd34d">⚠️ Próxima falha dispara o teto!</span>`;
       else ct.textContent = "Circuit Breaker: Fechado";
 
       // Flags
@@ -1296,7 +1296,7 @@
     function initFreeMode() {
       freeCtx = {
         id: "WI-FREE", title: "Sandbox interativo",
-        state: "Draft", attemptCount: 0, maxAttempts: 3,
+        state: "Draft", failedAttemptCount: 0, maxAttempts: 3,
         specPath: null, adrPath: null, isSpecApproved: false,
         lastFailureReason: null, evidence: null, transitionHistory: []
       };
@@ -1312,11 +1312,11 @@
         { label: "ApproveSpec (HITL 1)", cls: "btn-hitl", ok: ["AwaitingSpecApproval"], run: () => doFree("Implementing", "#f59e0b", "carlos", "HITL 1 aprovado", "IsSpecApproved = true. Loop liberado.", CODE.approveSpec, c => { c.isSpecApproved = true; }) },
         { label: "BeginVerification", cls: "btn-primary", ok: ["Implementing"], run: () => doFree("Verifying", "#38bdf8", "orchestrator", "Agente → Verifying", "Executando gate determinístico de SO.", CODE.beginVerify) },
         { label: "Verify: FAIL (+1)", cls: "btn-danger", ok: ["Verifying"], run: () => {
-          const nextAttempt = freeCtx.attemptCount + 1;
+          const nextAttempt = freeCtx.failedAttemptCount + 1;
           if (nextAttempt >= freeCtx.maxAttempts) {
-            doFree("EscalatedToHuman", "#f43f5e", "orchestrator", "Teto 3/3 atingido → EscalatedToHuman", "Circuit Breaker aberto! Loop pausado.", CODE.failEscalate, c => { c.attemptCount = nextAttempt; c.lastFailureReason = "Falha 3/3"; });
+            doFree("EscalatedToHuman", "#f43f5e", "orchestrator", "Teto 3/3 atingido → EscalatedToHuman", "Circuit Breaker aberto! Loop pausado.", CODE.failEscalate, c => { c.failedAttemptCount = nextAttempt; c.lastFailureReason = "Falha 3/3"; });
           } else {
-            doFree("Implementing", "#38bdf8", "orchestrator", `Falha ${nextAttempt}/3 → Retry`, "Ainda abaixo do teto. Volta para Implementing.", CODE.failRetry, c => { c.attemptCount = nextAttempt; c.lastFailureReason = `Falha ${nextAttempt}/3`; });
+            doFree("Implementing", "#38bdf8", "orchestrator", `Falha ${nextAttempt}/3 → Retry`, "Ainda abaixo do teto. Volta para Implementing.", CODE.failRetry, c => { c.failedAttemptCount = nextAttempt; c.lastFailureReason = `Falha ${nextAttempt}/3`; });
           }
         }},
         { label: "Verify: PASS (+ Evidência)", cls: "btn-ok", ok: ["Verifying"], run: () => {
@@ -1324,9 +1324,9 @@
           if (!ok) return flashToast("InvalidStateTransitionException: AcceptanceEvidence incompleta! Marque os 4 itens.");
           doFree("AwaitingAcceptance", "#10b981", "orchestrator", "Evidência completa → HITL 2", "Loop pausado aguardando aceite final.", CODE.verifyPass, c => { c.evidence = { buildSucceeded: true, testsSucceeded: true, diffSummary: "OK", executionOutput: "exit 0" }; });
         }},
-        { label: "ResumeFromEscalation (0/3)", cls: "btn-primary", ok: ["EscalatedToHuman"], run: () => doFree("Implementing", "#38bdf8", "carlos", "Humano retomou → 0/3", "AttemptCount zerado e devolvido ao loop.", CODE.resume, c => { c.attemptCount = 0; c.lastFailureReason = null; }) },
+        { label: "ResumeFromEscalation (0/3)", cls: "btn-primary", ok: ["EscalatedToHuman"], run: () => doFree("Implementing", "#38bdf8", "carlos", "Humano retomou → 0/3", "FailedAttemptCount zerado e devolvido ao loop.", CODE.resume, c => { c.failedAttemptCount = 0; c.lastFailureReason = null; }) },
         { label: "Accept (HITL 2)", cls: "btn-ok", ok: ["AwaitingAcceptance"], run: () => doFree("Accepted", "#10b981", "carlos", "HITL 2 Aceito", "Item entregue com evidência.", CODE.accept) },
-        { label: "RequestChanges", cls: "btn-hitl", ok: ["AwaitingAcceptance"], run: () => doFree("Implementing", "#f59e0b", "carlos", "Ajuste pedido no HITL 2", "Evidência limpa e AttemptCount zerado.", CODE.custom, c => { c.attemptCount = 0; c.evidence = null; }) },
+        { label: "RequestChanges", cls: "btn-hitl", ok: ["AwaitingAcceptance"], run: () => doFree("Implementing", "#f59e0b", "carlos", "Ajuste pedido no HITL 2", "Evidência limpa e FailedAttemptCount zerado.", CODE.custom, c => { c.failedAttemptCount = 0; c.evidence = null; }) },
         { label: "Reject", cls: "btn-danger", ok: ["AwaitingSpecApproval", "EscalatedToHuman", "AwaitingAcceptance"], run: () => doFree("Rejected", "#f43f5e", "carlos", "Item Rejeitado", "Encerrado em estado terminal.", CODE.custom) },
         { label: "↺ Reset", cls: "", ok: ["Draft","AwaitingSpecApproval","Implementing","Verifying","EscalatedToHuman","AwaitingAcceptance","Accepted","Rejected"], run: () => initFreeMode() }
       ];
@@ -1403,7 +1403,7 @@
           document.getElementById("sandbox-box").classList.remove("visible");
 
           let running = {
-            id: snap.id, title: snap.title || snap.id, state: "Draft", attemptCount: 0,
+            id: snap.id, title: snap.title || snap.id, state: "Draft", failedAttemptCount: 0,
             maxAttempts: snap.maxAttempts || 3, specPath: snap.specPath, adrPath: snap.adrPath,
             isSpecApproved: false, lastFailureReason: null, evidence: null, transitionHistory: []
           };
@@ -1416,9 +1416,9 @@
           snap.transitionHistory.forEach((t, i) => {
             running = JSON.parse(JSON.stringify(running));
             running.state = t.to;
-            if (t.to === "EscalatedToHuman") running.attemptCount = running.maxAttempts;
-            else if (t.from === "Verifying" && t.to === "Implementing") running.attemptCount += 1;
-            else if (t.from === "EscalatedToHuman" || (t.from === "AwaitingAcceptance" && t.to === "Implementing")) running.attemptCount = 0;
+            if (t.to === "EscalatedToHuman") running.failedAttemptCount = running.maxAttempts;
+            else if (t.from === "Verifying" && t.to === "Implementing") running.failedAttemptCount += 1;
+            else if (t.from === "EscalatedToHuman" || (t.from === "AwaitingAcceptance" && t.to === "Implementing")) running.failedAttemptCount = 0;
             if (t.from === "AwaitingSpecApproval" && t.to === "Implementing") running.isSpecApproved = true;
             if (t.to === "AwaitingAcceptance") running.evidence = snap.evidence;
             running.transitionHistory.push(t);

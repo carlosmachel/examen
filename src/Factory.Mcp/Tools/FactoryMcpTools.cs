@@ -299,7 +299,7 @@ public sealed class FactoryMcpTools
                 state = item.State,
                 actor = decision.Confirmation.AuditedActor,
                 hitlConfirmation = decision.Confirmation.Method,
-                attemptCount = item.AttemptCount
+                failedAttemptCount = item.FailedAttemptCount
             });
         });
     }

@@ -13,7 +13,7 @@ public sealed class WorkItemContext
         Id = snapshot.Id;
         Title = snapshot.Title;
         State = snapshot.State;
-        AttemptCount = snapshot.AttemptCount;
+        FailedAttemptCount = snapshot.FailedAttemptCount;
         MaxAttempts = snapshot.MaxAttempts;
         SpecPath = snapshot.SpecPath;
         AdrPath = snapshot.AdrPath;
@@ -29,7 +29,7 @@ public sealed class WorkItemContext
     public string Id { get; }
     public string Title { get; }
     public WorkItemState State { get; private set; }
-    public int AttemptCount { get; private set; }
+    public int FailedAttemptCount { get; private set; }
     public int MaxAttempts { get; }
     public string? SpecPath { get; private set; }
     public string? AdrPath { get; private set; }
@@ -80,7 +80,7 @@ public sealed class WorkItemContext
             Id: id.Trim(),
             Title: title.Trim(),
             State: WorkItemState.Draft,
-            AttemptCount: 0,
+            FailedAttemptCount: 0,
             MaxAttempts: maxAttempts,
             SpecPath: null,
             AdrPath: null,
@@ -126,9 +126,9 @@ public sealed class WorkItemContext
             throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot MaxAttempts must be at least 1.");
         }
 
-        if (snapshot.AttemptCount < 0)
+        if (snapshot.FailedAttemptCount < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot AttemptCount must not be negative.");
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot FailedAttemptCount must not be negative.");
         }
 
         return new WorkItemContext(snapshot);
@@ -138,7 +138,7 @@ public sealed class WorkItemContext
         Id,
         Title,
         State,
-        AttemptCount,
+        FailedAttemptCount,
         MaxAttempts,
         SpecPath,
         AdrPath,
@@ -289,7 +289,7 @@ public sealed class WorkItemContext
 
         TransitionTo(
             WorkItemState.Verifying,
-            $"Implementation step completed; running deterministic verification (attempt {AttemptCount + 1}/{MaxAttempts}).",
+            $"Implementation step completed; running deterministic verification (attempt {FailedAttemptCount + 1}/{MaxAttempts}).",
             actor,
             occurredAtUtc);
     }
@@ -330,7 +330,7 @@ public sealed class WorkItemContext
 
         TransitionTo(
             WorkItemState.Reviewing,
-            $"Deterministic verification passed; starting adversarial semantic review (attempt {AttemptCount + 1}/{MaxAttempts}).",
+            $"Deterministic verification passed; starting adversarial semantic review (attempt {FailedAttemptCount + 1}/{MaxAttempts}).",
             actor,
             occurredAtUtc);
     }
@@ -395,7 +395,7 @@ public sealed class WorkItemContext
         EnsureState(WorkItemState.EscalatedToHuman, targetState);
         EnsureNonEmpty(guidance, nameof(guidance));
 
-        AttemptCount = 0;
+        FailedAttemptCount = 0;
         LastFailureReason = returnToSpecApproval ? null : guidance.Trim();
         Evidence = null;
 
@@ -436,7 +436,7 @@ public sealed class WorkItemContext
         EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Implementing);
         EnsureNonEmpty(feedback, nameof(feedback));
 
-        AttemptCount = 0;
+        FailedAttemptCount = 0;
         Evidence = null;
         LastFailureReason = feedback.Trim();
 
@@ -485,11 +485,11 @@ public sealed class WorkItemContext
         string actor,
         DateTimeOffset? occurredAtUtc)
     {
-        AttemptCount++;
+        FailedAttemptCount++;
         LastFailureReason = failureReason.Trim();
         Evidence = null;
 
-        if (AttemptCount >= MaxAttempts)
+        if (FailedAttemptCount >= MaxAttempts)
         {
             TransitionTo(
                 WorkItemState.EscalatedToHuman,
@@ -501,7 +501,7 @@ public sealed class WorkItemContext
 
         TransitionTo(
             WorkItemState.Implementing,
-            $"{phaseLabel} (attempt {AttemptCount}/{MaxAttempts}): {LastFailureReason}",
+            $"{phaseLabel} (attempt {FailedAttemptCount}/{MaxAttempts}): {LastFailureReason}",
             actor,
             occurredAtUtc);
     }

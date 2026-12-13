@@ -38,7 +38,7 @@ public sealed class WorkflowEngineTests : IDisposable
         var result = await engine.RunAutonomousLoopAsync("WI-300");
 
         Assert.Equal(WorkItemState.AwaitingSpecApproval, result.State);
-        Assert.Equal(0, result.AttemptCount);
+        Assert.Equal(0, result.FailedAttemptCount);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class WorkflowEngineTests : IDisposable
         var paused = await engine.RunAutonomousLoopAsync("WI-301");
 
         Assert.Equal(WorkItemState.AwaitingAcceptance, paused.State);
-        Assert.Equal(2, paused.AttemptCount);
+        Assert.Equal(2, paused.FailedAttemptCount);
         Assert.True(paused.Evidence?.IsSufficientForAcceptance);
     }
 
@@ -86,7 +86,7 @@ public sealed class WorkflowEngineTests : IDisposable
         var escalated = await engine.RunAutonomousLoopAsync("WI-302");
 
         Assert.Equal(WorkItemState.EscalatedToHuman, escalated.State);
-        Assert.Equal(3, escalated.AttemptCount);
+        Assert.Equal(3, escalated.FailedAttemptCount);
         Assert.Equal("Failure 3", escalated.LastFailureReason);
     }
 

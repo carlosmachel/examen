@@ -81,9 +81,9 @@ flowchart LR
 
     subgraph AUTO["Autonomous Loop - WorkflowEngine (MaxAttempts = 3, Isolated Worktree)"]
         Impl -->|"BeginVerification()"| Verify["Verifying (IBuildVerifier + Layer-2 Guard)"]
-        Verify -->|"Failed (AttemptCount < 3)"| Impl
+        Verify -->|"Failed (FailedAttemptCount < 3)"| Impl
         Verify -->|"Passed"| Review["Reviewing (IReviewAgent - Read-Only)"]
-        Review -->|"Blocking Finding (AttemptCount < 3)"| Impl
+        Review -->|"Blocking Finding (FailedAttemptCount < 3)"| Impl
     end
 
     Verify -->|"Failed (3/3)"| Escalated["EscalatedToHuman (Safe Pause)"]
@@ -173,7 +173,7 @@ dotnet run --project src/Factory.Cli -- accept --state-dir "$STATE_DIR" --id WI-
 | `status` | Shows FSM state, transition audit trail, worktree metadata, review summary, and FinOps execution ledger. |
 | `diff` | Displays tracked & untracked changes in the active worktree (or `<BaseCommitSha>..<AcceptedCommitSha>` post-accept). Supports `--stat`. |
 | `accept` | HITL Checkpoint 2 acceptance: commits worktree to `factory/<id>`, cleans ephemeral worktree, and optionally merges into source branch with `--merge`. |
-| `request-changes` | Returns an `AwaitingAcceptance` item to `Implementing` with human `--feedback` and reset attempt counter. |
+| `request-changes` | Returns an `AwaitingAcceptance` item to `Implementing` with human `--feedback` and reset failed-attempt counter. |
 | `resume` | Resumes an `EscalatedToHuman` item with `--guidance` (or `--return-to-spec` back to HITL 1). |
 | `reject` | Transitions to terminal `Rejected` and performs zero-residue cleanup of active worktree and `factory/<id>` branch. |
 

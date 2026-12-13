@@ -563,6 +563,52 @@ public sealed class FactoryCliTests : IDisposable
     }
 
     [Fact]
+    public async Task CliConsoleRenderer_Status_ShowsFailedAttemptsForItemThatPassedOnSecondAttempt()
+    {
+        var item = CreateItemThatPassedOnSecondAttempt("WI-FAILED-ATTEMPTS");
+
+        using var plainOut = new StringWriter();
+        using var plainErr = new StringWriter();
+        await new CliConsoleRenderer(plainOut, plainErr).WriteStatusAsync(item);
+
+        using var ansiOut = new StringWriter();
+        using var ansiErr = new StringWriter();
+        var ansiConsole = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Ansi = AnsiSupport.No,
+            ColorSystem = ColorSystemSupport.NoColors,
+            Interactive = InteractionSupport.No,
+            Out = new AnsiConsoleOutput(ansiOut)
+        });
+        await new CliConsoleRenderer(ansiOut, ansiErr, ansiConsole).WriteStatusAsync(item);
+
+        var plain = plainOut.ToString();
+        Assert.Contains("Failed attempts: 1/3", plain);
+        Assert.DoesNotContain("\nAttempts:", plain);
+
+        var ansi = ansiOut.ToString();
+        Assert.Contains("Failed attempts", ansi);
+        Assert.Contains("1/3", ansi);
+    }
+
+    private static WorkItemContext CreateItemThatPassedOnSecondAttempt(string id)
+    {
+        var item = WorkItemContext.Create(id, "Passed on second attempt", maxAttempts: 3);
+        item.SubmitForSpecApproval("docs/specs/wi.md", "docs/adr/wi.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("Build error CS0103");
+        item.BeginVerification();
+        item.RecordVerificationSuccess(new AcceptanceEvidence(
+            BuildSucceeded: true,
+            TestsSucceeded: true,
+            DiffSummary: "1 file changed",
+            ExecutionOutput: "OK",
+            CollectedAtUtc: new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero)));
+        return item;
+    }
+
+    [Fact]
     public async Task Cli_Init_DuplicateWorkItemId_ReturnsDomainStateError()
     {
         var app = TestCliApp.Create();

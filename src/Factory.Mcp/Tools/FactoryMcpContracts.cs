@@ -66,7 +66,7 @@ internal static class FactoryMcpJson
             state = item.State,
             canRunAutonomousStep = item.CanRunAutonomousStep,
             isSpecApproved = item.IsSpecApproved,
-            attemptCount = item.AttemptCount,
+            failedAttemptCount = item.FailedAttemptCount,
             maxAttempts = item.MaxAttempts,
             specPath = item.SpecPath,
             adrPath = item.AdrPath,
