@@ -433,6 +433,12 @@ internal sealed class CliConsoleRenderer
 
         table.AddRow("[grey]Telemetry[/]", Markup.Escape(FormatFinOpsSummary(item)));
         table.AddRow("[grey]Stages[/]", Markup.Escape(FormatStageBreakdown(item.ExecutionHistory)));
+
+        var attempts = FormatImplementingAttempts(item.ExecutionHistory);
+        if (attempts.Length > 0)
+        {
+            table.AddRow("[grey]Attempts[/]", Markup.Escape(attempts));
+        }
     }
 
     private async Task WritePlainFinOpsAsync(WorkItemContext item, string indent)
@@ -444,6 +450,26 @@ internal sealed class CliConsoleRenderer
 
         await _stdout.WriteLineAsync($"{indent}Telemetry: {FormatFinOpsSummary(item)}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"{indent}Stages:    {FormatStageBreakdown(item.ExecutionHistory)}").ConfigureAwait(false);
+
+        var attempts = FormatImplementingAttempts(item.ExecutionHistory);
+        if (attempts.Length > 0)
+        {
+            await _stdout.WriteLineAsync($"{indent}Attempts:  {attempts}").ConfigureAwait(false);
+        }
+    }
+
+    // ADR-015: a budget-stopped attempt can still pass the gates, so the coding agent's real stop reason is shown
+    // per attempt for the human at HITL 2.
+    private static string FormatImplementingAttempts(IReadOnlyList<ExecutionTelemetryRecord> history)
+    {
+        var attempts = history
+            .Where(static entry => entry.Stage == ExecutionStage.Implementing && entry.StopReason.HasValue)
+            .Select(static entry => string.Create(
+                CultureInfo.InvariantCulture,
+                $"#{entry.AttemptNumber} Implementing={entry.StopReason}"))
+            .ToArray();
+
+        return string.Join(", ", attempts);
     }
 
     private static string FormatFinOpsSummary(WorkItemContext item)

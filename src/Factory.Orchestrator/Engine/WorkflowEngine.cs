@@ -108,17 +108,30 @@ public sealed class WorkflowEngine
         RecordModifiedFiles(agentResult.ModifiedFiles, accumulatedModifiedFiles);
         context.BeginVerification(actor: "orchestrator");
 
-        if (!agentResult.Succeeded)
+        if (!ShouldProceedToVerification(agentResult, accumulatedModifiedFiles))
         {
-            var reason = !string.IsNullOrWhiteSpace(agentResult.ErrorMessage)
-                ? agentResult.ErrorMessage
-                : $"Coding agent stopped with '{agentResult.StopReason}': {agentResult.Summary}";
-
-            context.RecordVerificationFailure(reason, actor: "orchestrator");
+            context.RecordVerificationFailure(FormatAgentStopFailureReason(agentResult), actor: "orchestrator");
         }
 
         await _store.SaveAsync(context, cancellationToken);
     }
+
+    // ADR-015: a budget stop (iteration cap or timeout) says nothing about whether the code is wrong, so the
+    // deterministic gate decides. An empty accumulated set is never verified: an untouched scaffold could pass
+    // on a template test and produce a false green.
+    private static bool ShouldProceedToVerification(
+        AgentExecutionResult agentResult,
+        HashSet<string> accumulatedModifiedFiles) =>
+        agentResult.Succeeded
+        || (IsBudgetStop(agentResult.StopReason) && accumulatedModifiedFiles.Count > 0);
+
+    private static bool IsBudgetStop(AgentStopReason? stopReason) =>
+        stopReason is AgentStopReason.MaxIterationsReached or AgentStopReason.TimedOut;
+
+    private static string FormatAgentStopFailureReason(AgentExecutionResult agentResult) =>
+        !string.IsNullOrWhiteSpace(agentResult.ErrorMessage)
+            ? agentResult.ErrorMessage
+            : $"Coding agent stopped with '{agentResult.StopReason}': {agentResult.Summary}";
 
     private async Task ExecuteVerifyingStepAsync(
         WorkItemContext context,
@@ -156,7 +169,7 @@ public sealed class WorkflowEngine
                 ? "Verification reported success but returned incomplete acceptance evidence."
                 : verification.FailureReason ?? "Deterministic verification failed.";
 
-            context.RecordVerificationFailure(summary, actor: "orchestrator");
+            context.RecordVerificationFailure(PrefixBudgetStop(context, summary), actor: "orchestrator");
         }
 
         var telemetryRecord = new ExecutionTelemetryRecord(
@@ -241,6 +254,19 @@ public sealed class WorkflowEngine
         }
 
         await _store.SaveAsync(context, cancellationToken);
+    }
+
+    // ADR-015: the stop reason is read from the persisted Implementing record (not from engine state) so the
+    // feedback stays correct when a run resumes from Verifying in a new process.
+    private static string PrefixBudgetStop(WorkItemContext context, string verificationSummary)
+    {
+        var lastImplementing = context.ExecutionHistory.LastOrDefault(static entry => entry.Stage == ExecutionStage.Implementing);
+        if (lastImplementing is not { Succeeded: false } || !IsBudgetStop(lastImplementing.StopReason))
+        {
+            return verificationSummary;
+        }
+
+        return $"Coding agent stopped with '{lastImplementing.StopReason}' before declaring completion, and verification failed: {verificationSummary}";
     }
 
     private static Activity? StartStageActivity(
