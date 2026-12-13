@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Factory.Agents.Native;
@@ -298,6 +299,73 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         Assert.Contains("[WORKSPACE ISOLATION ERROR]", runErr);
         Assert.Contains("UnrelatedDirty.cs", runErr);
         Assert.Contains("--no-worktree", runErr);
+    }
+
+    [Fact]
+    public async Task GitWorktree_WorkspaceNotAGitRepository_FailsFastWithoutCreatingWorktree()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "Plain.cs"), "public sealed class Plain {}\n");
+        var snapshotBefore = SnapshotDirectory(_workspaceRoot);
+        var worktreesRoot = Path.Combine(_stateDir, "worktrees");
+        var item = CreateSpecApprovedWorkItem("WI-NOGIT");
+
+        var ex = await Assert.ThrowsAsync<WorkspaceIsolationException>(
+            () => new GitWorktreeManager().PrepareAsync(_workspaceRoot, worktreesRoot, item));
+
+        Assert.Contains("is not a Git repository", ex.Message);
+        Assert.Contains("--no-worktree", ex.Message);
+        Assert.False(Directory.Exists(worktreesRoot));
+        Assert.False(Directory.Exists(Path.Combine(_workspaceRoot, ".git")));
+        Assert.Equal(snapshotBefore, SnapshotDirectory(_workspaceRoot));
+    }
+
+    [Fact]
+    public async Task GitWorktree_GitRepositoryWithoutCommits_FailsFastWithoutCreatingWorktreeOrBranch()
+    {
+        RunGit(_workspaceRoot, "init", "-b", "main");
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "Untracked.cs"), "public sealed class Untracked {}\n");
+        var statusBefore = RunGit(_workspaceRoot, "status", "--porcelain");
+        var snapshotBefore = SnapshotDirectory(_workspaceRoot);
+        var worktreesRoot = Path.Combine(_stateDir, "worktrees");
+        var item = CreateSpecApprovedWorkItem("WI-NOCOMMIT");
+
+        var ex = await Assert.ThrowsAsync<WorkspaceIsolationException>(
+            () => new GitWorktreeManager().PrepareAsync(_workspaceRoot, worktreesRoot, item));
+
+        Assert.Contains("has no commits", ex.Message);
+        Assert.Contains("HEAD could not be resolved", ex.Message);
+        Assert.False(Directory.Exists(worktreesRoot));
+        Assert.Equal(string.Empty, RunGit(_workspaceRoot, "for-each-ref", "refs/heads/").Trim());
+        Assert.Single(ListRegisteredWorktrees(_workspaceRoot));
+        Assert.Equal(statusBefore, RunGit(_workspaceRoot, "status", "--porcelain"));
+        Assert.Equal(snapshotBefore, SnapshotDirectory(_workspaceRoot));
+    }
+
+    [Fact]
+    public async Task GitWorktree_FreshPreparationWithPreexistingFactoryBranch_FailsFastAndLeavesBranchUntouched()
+    {
+        InitializeGitDotNetRepo(_workspaceRoot);
+        RunGit(_workspaceRoot, "branch", "factory/wi-collide");
+        var mainHeadBefore = RunGit(_workspaceRoot, "rev-parse", "HEAD").Trim();
+        var branchHeadBefore = RunGit(_workspaceRoot, "rev-parse", "refs/heads/factory/wi-collide").Trim();
+        var factoryBranchesBefore = RunGit(_workspaceRoot, "for-each-ref", "--format=%(refname)", "refs/heads/factory/");
+        var snapshotBefore = SnapshotDirectory(_workspaceRoot);
+        var worktreesRoot = Path.Combine(_stateDir, "worktrees");
+        var item = CreateSpecApprovedWorkItem("WI-COLLIDE");
+
+        var ex = await Assert.ThrowsAsync<WorkspaceIsolationException>(
+            () => new GitWorktreeManager().PrepareAsync(_workspaceRoot, worktreesRoot, item));
+
+        Assert.Contains("Git branch 'factory/wi-collide' already exists", ex.Message);
+        Assert.Contains("--no-worktree", ex.Message);
+        Assert.False(Directory.Exists(Path.Combine(worktreesRoot, "wi-collide")));
+        Assert.True(!Directory.Exists(worktreesRoot) || !Directory.EnumerateFileSystemEntries(worktreesRoot).Any());
+        Assert.Single(ListRegisteredWorktrees(_workspaceRoot));
+        Assert.Equal(factoryBranchesBefore, RunGit(_workspaceRoot, "for-each-ref", "--format=%(refname)", "refs/heads/factory/"));
+        Assert.Equal(branchHeadBefore, RunGit(_workspaceRoot, "rev-parse", "refs/heads/factory/wi-collide").Trim());
+        Assert.Equal(mainHeadBefore, RunGit(_workspaceRoot, "rev-parse", "HEAD").Trim());
+        Assert.Equal(string.Empty, RunGit(_workspaceRoot, "status", "--porcelain").Trim());
+        Assert.Equal(snapshotBefore, SnapshotDirectory(_workspaceRoot));
     }
 
     [Fact]
@@ -757,6 +825,34 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         RunGit(repoDir, "init", "-b", "main");
         RunGit(repoDir, "add", "-A");
         RunGit(repoDir, "-c", "user.name=TestUser", "-c", "user.email=test@local", "commit", "-m", "Initial commit");
+    }
+
+    private static WorkItemContext CreateSpecApprovedWorkItem(string id)
+    {
+        var item = WorkItemContext.Create(id, $"Fail-fast precondition {id}");
+        var slug = id.ToLowerInvariant();
+        item.SubmitForSpecApproval($"docs/specs/{slug}.md", $"docs/adr/{slug}.md");
+        item.ApproveSpec();
+        return item;
+    }
+
+    private static string[] ListRegisteredWorktrees(string repoDir) =>
+        RunGit(repoDir, "worktree", "list", "--porcelain")
+            .Split('\n')
+            .Where(line => line.StartsWith("worktree ", StringComparison.Ordinal))
+            .ToArray();
+
+    // Excludes .git internals: git itself may refresh its index/metadata; the invariant is the user's working tree.
+    private static string SnapshotDirectory(string root)
+    {
+        var gitDir = Path.Combine(root, ".git") + Path.DirectorySeparatorChar;
+        var entries = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
+            .Where(path => !path.StartsWith(gitDir, StringComparison.Ordinal) && path != gitDir.TrimEnd(Path.DirectorySeparatorChar))
+            .Order(StringComparer.Ordinal)
+            .Select(path => File.Exists(path)
+                ? $"F {Path.GetRelativePath(root, path)} {Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}"
+                : $"D {Path.GetRelativePath(root, path)}");
+        return string.Join('\n', entries);
     }
 
     private static string RunGit(string workingDirectory, params string[] arguments)
