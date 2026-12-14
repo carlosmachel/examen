@@ -3,6 +3,7 @@ using Examen.Agents.Providers;
 using Examen.Agents.Stubs;
 using Examen.Core.Domain;
 using Examen.Core.Ports;
+using Examen.Core.Security;
 using Examen.Infrastructure.Git;
 using Examen.Infrastructure.Persistence;
 using Examen.Infrastructure.Security;
@@ -178,9 +179,9 @@ public sealed class ExamenRunApplicationService
                 ? LlmPricingResolver.ResolveFromEnvironment(ExamenAgentRole.Review, _getEnvironmentVariable)
                 : null;
             var telemetryMetadata = new WorkflowTelemetryMetadata(
-                Coding: new StageExecutionMetadata(codingOptions.Provider, codingOptions.Model, codingPricing),
+                Coding: CreateStageMetadata(codingOptions, codingPricing),
                 Review: reviewOptions is not null
-                    ? new StageExecutionMetadata(reviewOptions.Provider, reviewOptions.Model, reviewPricing)
+                    ? CreateStageMetadata(reviewOptions, reviewPricing)
                     : null);
 
             var agentTimeout = parameters.AgentTimeoutSeconds.HasValue
@@ -244,6 +245,14 @@ public sealed class ExamenRunApplicationService
         var separateClient = _chatClientFactory(reviewOptions);
         return (separateClient, separateClient, reviewOptions);
     }
+
+    // ADR-017: only the sanitized endpoint reaches the engine, so diagnostics can never echo URL credentials.
+    private static StageExecutionMetadata CreateStageMetadata(LlmProviderOptions options, LlmPricingRate? pricing) =>
+        new(
+            options.Provider,
+            options.Model,
+            pricing,
+            ProviderDiagnosticsSanitizer.SanitizeEndpoint(options.Endpoint));
 
     private static bool HasSameClientConfiguration(LlmProviderOptions left, LlmProviderOptions right) =>
         string.Equals(left.Provider, right.Provider, StringComparison.OrdinalIgnoreCase)

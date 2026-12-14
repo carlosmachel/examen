@@ -73,6 +73,7 @@ internal static class McpHitlGuard
             or InvalidStateTransitionException
             or DuplicateWorkItemException
             or LlmConfigurationException
+            or ProviderConfigurationException
             or KeyNotFoundException
             or ArgumentException)
         {

@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Examen.Agents.Providers;
 using Examen.Core.Domain;
 using Examen.Core.Ports;
+using Examen.Core.Security;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -144,19 +146,30 @@ public sealed class NativeLlmCodingAgent : ICodingAgent
         }
         catch (Exception ex)
         {
-            var modifiedFiles = toolkit.GetModifiedFiles();
-            var tokenUsage = tracker.GetTokenUsage();
-            var errorMessage = $"Coding agent failed unexpectedly: {ex.Message}";
-
-            return new AgentExecutionResult(
-                Succeeded: false,
-                StopReason: AgentStopReason.Failed,
-                Summary: Truncate(errorMessage, _options.MaxSummaryLength),
-                ModifiedFiles: modifiedFiles,
-                IterationsUsed: tracker.IterationsUsed,
-                TokenUsage: tokenUsage,
-                ErrorMessage: errorMessage);
+            return CreateUnexpectedFailureResult(ex, toolkit, tracker);
         }
+    }
+
+    // ADR-017: deterministic auth/config failures surface as ConfigurationError so the engine fails fast instead
+    // of burning attempts; raw SDK messages are redacted because they end up in persisted telemetry.
+    private AgentExecutionResult CreateUnexpectedFailureResult(
+        Exception exception,
+        WorkspaceAciToolkit toolkit,
+        AgentInvocationTrackingChatClient tracker)
+    {
+        var isConfigurationError = LlmProviderErrorClassifier.TryFindConfigurationError(exception, out var cause);
+        var errorMessage = isConfigurationError
+            ? $"Coding agent provider configuration error: {ProviderDiagnosticsSanitizer.RedactSecrets(cause.Message)}"
+            : $"Coding agent failed unexpectedly: {ProviderDiagnosticsSanitizer.RedactSecrets(exception.Message)}";
+
+        return new AgentExecutionResult(
+            Succeeded: false,
+            StopReason: isConfigurationError ? AgentStopReason.ConfigurationError : AgentStopReason.Failed,
+            Summary: Truncate(errorMessage, _options.MaxSummaryLength),
+            ModifiedFiles: toolkit.GetModifiedFiles(),
+            IterationsUsed: tracker.IterationsUsed,
+            TokenUsage: tracker.GetTokenUsage(),
+            ErrorMessage: errorMessage);
     }
 
     private string BuildPrompt(AgentExecutionRequest request)

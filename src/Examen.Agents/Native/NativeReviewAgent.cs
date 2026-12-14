@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Examen.Agents.Providers;
 using Examen.Core.Domain;
 using Examen.Core.Ports;
+using Examen.Core.Security;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -112,8 +114,28 @@ public sealed class NativeReviewAgent : IReviewAgent
         }
         catch (Exception ex)
         {
-            return CreateFailedResult(AgentStopReason.Failed, $"Review agent failed unexpectedly: {ex.Message}", tracker.GetTokenUsage(), tracker.IterationsUsed);
+            return CreateUnexpectedFailureResult(ex, tracker);
         }
+    }
+
+    // ADR-017: a misconfigured review provider must not reject verified work; ConfigurationError lets the engine
+    // fail fast while keeping Evidence. Raw SDK messages are redacted because they end up in persisted telemetry.
+    private static ReviewResult CreateUnexpectedFailureResult(Exception exception, AgentInvocationTrackingChatClient tracker)
+    {
+        if (LlmProviderErrorClassifier.TryFindConfigurationError(exception, out var cause))
+        {
+            return CreateFailedResult(
+                AgentStopReason.ConfigurationError,
+                $"Review agent provider configuration error: {ProviderDiagnosticsSanitizer.RedactSecrets(cause.Message)}",
+                tracker.GetTokenUsage(),
+                tracker.IterationsUsed);
+        }
+
+        return CreateFailedResult(
+            AgentStopReason.Failed,
+            $"Review agent failed unexpectedly: {ProviderDiagnosticsSanitizer.RedactSecrets(exception.Message)}",
+            tracker.GetTokenUsage(),
+            tracker.IterationsUsed);
     }
 
     private string BuildPrompt(ReviewRequest request)
