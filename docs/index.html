@@ -69,11 +69,17 @@ nav .wrap{display:flex;align-items:center;height:68px;gap:34px}
 .brand:hover img{transform:scale(1.06)}
 .links{display:flex;gap:24px;margin-left:auto;font-size:15px}
 .links a{text-decoration:none;color:var(--mute);transition:color .15s}.links a:hover{color:#fff}
-.btn{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:16px;padding:14px 24px;border-radius:999px;text-decoration:none;border:2px solid var(--g);transition:background .18s,border-color .18s,color .18s,transform .18s,box-shadow .18s}
+.btn{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:16px;padding:14px 24px;border-radius:999px;text-decoration:none;border:2px solid var(--g);white-space:nowrap;transition:background .18s,border-color .18s,color .18s,transform .18s,box-shadow .18s}
 .btn.primary{background:var(--g);color:var(--b)}.btn.primary:hover{background:#fff;border-color:#fff;transform:translateY(-1px);box-shadow:0 8px 26px rgba(202,255,0,.2)}
 .btn.ghost{color:var(--g)}.btn.ghost:hover{background:var(--g);color:var(--b);transform:translateY(-1px)}
 .btn.sm{padding:9px 18px;font-size:14px}
 @media(max-width:900px){.links{display:none}nav .btn{margin-left:auto}}
+@media(max-width:560px){
+  nav .wrap{gap:12px;height:60px}
+  .brand{font-size:18px;gap:8px}
+  .brand img{width:28px;height:28px}
+  nav .btn.sm{padding:7px 13px;font-size:13px;gap:6px}
+}
 
 /* hero */
 .hero{padding:90px 0 80px;overflow:hidden}
@@ -140,9 +146,10 @@ nav .wrap{display:flex;align-items:center;height:68px;gap:34px}
 .ftab.active{background:var(--g);color:var(--b);border-color:var(--g)}
 .factory-meta{display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap}
 .status-pill{
-  display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12.5px;
+  display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12.5px;min-width:0;max-width:100%;
   padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#0f0f0f;color:#e5e5e5;
 }
+#f-status-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .status-dot{width:8px;height:8px;border-radius:50%;background:var(--g);box-shadow:0 0 10px var(--g);flex:none}
 .status-pill[data-tone="amber"] .status-dot{background:var(--amber);box-shadow:0 0 10px var(--amber)}
 .status-pill[data-tone="red"] .status-dot{background:var(--red);box-shadow:0 0 10px var(--red)}
@@ -224,10 +231,106 @@ nav .wrap{display:flex;align-items:center;height:68px;gap:34px}
 @media(max-width:860px){
   .factory-foot{grid-template-columns:1fr}
   .flog{border-right:0;border-bottom:1px solid var(--line)}
-  .factory-meta{margin-left:0}
+  .factory-meta{margin-left:0;width:100%}
+}
+
+/* vertical mobile factory pipeline */
+.factory-mobile{display:none}
+.fm-wrap{position:relative;padding:14px 14px 16px 38px;background:radial-gradient(ellipse at 50% 35%,rgba(202,255,0,.04),transparent 75%)}
+.fm-rail{position:absolute;left:19px;top:26px;bottom:26px;width:2px;background:#262626;overflow:hidden;border-radius:2px}
+.fm-rail::after{
+  content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(180deg,rgba(202,255,0,.42) 0 6px,transparent 6px 16px);
+  background-size:2px 32px;animation:fmFlow 1.2s linear infinite;
+}
+@keyframes fmFlow{to{background-position:0 32px}}
+.fm-token{
+  position:absolute;left:20px;top:0;width:14px;height:14px;z-index:3;pointer-events:none;
+  transform:translate(-50%,calc(var(--ty,26px) - 7px));
+  transition:transform .42s cubic-bezier(.22,1,.36,1);
+}
+.fm-token .fm-halo{
+  position:absolute;inset:-6px;border-radius:50%;background:rgba(202,255,0,.32);
+  animation:fmPulse 1.5s ease-in-out infinite;
+}
+.fm-token .fm-core{
+  position:absolute;inset:2px;background:var(--g);border:1.5px solid #0B0B0B;transform:rotate(45deg);
+  transition:background .2s ease;box-shadow:0 0 12px rgba(202,255,0,.45);
+}
+.fm-token[data-tone="amber"] .fm-halo{background:rgba(255,176,32,.34)}
+.fm-token[data-tone="amber"] .fm-core{background:var(--amber);box-shadow:0 0 12px rgba(255,176,32,.5)}
+.fm-token[data-tone="red"] .fm-halo{background:rgba(255,77,77,.38)}
+.fm-token[data-tone="red"] .fm-core{background:var(--red);box-shadow:0 0 12px rgba(255,77,77,.5)}
+@keyframes fmPulse{0%,100%{transform:scale(.95);opacity:.45}50%{transform:scale(1.35);opacity:.15}}
+.fm-list{display:flex;flex-direction:column;gap:8px}
+.fm-card{
+  background:#141414;border:1.5px solid #2b2b2b;border-radius:12px;padding:9px 11px;
+  transition:border-color .22s ease,background .22s ease,opacity .22s ease;
+}
+.fm-card.is-active{border-color:var(--g);background:#171d08}
+.fm-card.is-pass{border-color:rgba(202,255,0,.48);background:#13170b}
+.fm-card.is-warn{border-color:var(--amber);background:#201809}
+.fm-card.is-fail{border-color:var(--red);background:#231111}
+.fm-row{display:flex;align-items:center;gap:8px;min-width:0}
+.fm-name{font-size:13px;font-weight:600;color:#e5e5e5;white-space:nowrap}
+.fm-sub{font-family:var(--mono);font-size:11px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fm-right{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.fm-card.is-active .fm-name{color:var(--g)}
+.fm-card.is-warn .fm-name{color:var(--amber)}
+.fm-card.is-fail .fm-name{color:var(--red)}
+.fm-badge{
+  font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;
+  padding:2px 7px;border-radius:999px;border:1px solid #353535;color:#999;background:#101010;
+}
+.fm-badge.open{border-color:rgba(202,255,0,.5);color:var(--g);background:rgba(202,255,0,.1)}
+.fm-leds{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10px;color:#8f8f8f}
+.fm-led{width:7px;height:7px;border-radius:50%;background:#363636;display:inline-block}
+.fm-gear{width:13px;height:13px;border-radius:50%;border:2px dashed var(--g);opacity:.55;display:inline-block}
+.fm-card.is-active .fm-gear{opacity:1;animation:spin 3s linear infinite}
+.fm-worktree{
+  border:1.4px dashed rgba(202,255,0,.3);background:rgba(202,255,0,.025);border-radius:14px;
+  padding:10px;display:flex;flex-direction:column;gap:8px;
+}
+.fm-wt-label{font-family:var(--mono);font-size:9.5px;letter-spacing:1.2px;color:var(--g);opacity:.85;text-transform:uppercase}
+.fm-retry-bar{
+  font-family:var(--mono);font-size:10.5px;color:#8b8b8b;padding:4px 8px;border-radius:8px;
+  border:1px dashed #2e2e2e;background:#101010;display:flex;align-items:center;gap:6px;transition:all .2s ease;
+}
+.fm-retry-bar.retrying{color:var(--amber);border-color:rgba(255,176,32,.45);background:rgba(255,176,32,.08)}
+.fm-esc{opacity:.6}
+.fm-esc.is-warn,.fm-esc.is-fail{opacity:1}
+.fm-callout{
+  display:none;margin-top:6px;font-family:var(--mono);font-size:11px;font-weight:600;
+  color:var(--g);background:rgba(202,255,0,.09);border:1px solid rgba(202,255,0,.35);
+  border-radius:999px;padding:2px 9px;width:fit-content;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.fm-card.is-active .fm-callout,.fm-card.is-warn .fm-callout,.fm-card.is-fail .fm-callout{display:inline-block}
+.fm-card.is-warn .fm-callout{color:var(--amber);background:rgba(255,176,32,.1);border-color:rgba(255,176,32,.4)}
+.fm-card.is-fail .fm-callout{color:var(--red);background:rgba(255,77,77,.12);border-color:rgba(255,77,77,.45)}
+
+@media(max-width:760px){
+  .factory-diagram-scroll{display:none}
+  .factory-mobile{display:block}
+}
+@media(max-width:680px){
+  .factory-bar{padding:14px;gap:10px}
+  .ftab{font-size:12px;padding:6px 11px}
+  .factory-meta{gap:8px}
+  .status-pill{font-size:11.5px;padding:5px 10px;flex:1 1 auto}
+  .fctrl{font-size:11.5px;padding:5px 10px}
+  .flog,.fledger{padding:14px}
 }
 @media(max-width:560px){
   .fledger-grid{grid-template-columns:1fr}
+}
+@media(max-width:420px){
+  .fm-wrap{padding:12px 12px 14px 34px}
+  .fm-rail{left:16px}
+  .fm-token{left:17px}
+  .fm-card{padding:8px 10px}
+  .fm-row{gap:6px}
+  .fm-name{font-size:12.5px}
+  .fm-sub{font-size:10px}
 }
 
 /* proof */
@@ -345,7 +448,8 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
 
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .ticker-track,.hero::before,.close::before,.close-pointer,.chk,.rail-flow,.rail-retry-flow,.gear-spin,.scan-beam,#wi-halo,.term-cursor{animation:none !important}
+  .ticker-track,.hero::before,.close::before,.close-pointer,.chk,.rail-flow,.rail-retry-flow,.gear-spin,.scan-beam,#wi-halo,.term-cursor,.fm-rail::after,.fm-token .fm-halo,.fm-gear{animation:none !important}
+  .fm-token{transition:none}
   .js [data-reveal]{opacity:1;transform:none;transition:none}
   .js .term-anim .term-line{opacity:1;transform:none}
   .term-cursor{display:none}
@@ -546,6 +650,51 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
       <text id="wi-callout-txt" x="0" y="1" text-anchor="middle" fill="#CAFF00" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="600">WI-042 · Draft</text>
      </g>
     </svg>
+   </div>
+
+   <div class="factory-mobile" id="factory-mobile" aria-label="Mobile Examen pipeline simulation">
+    <div class="fm-wrap" id="fm-wrap">
+     <div class="fm-rail" aria-hidden="true"></div>
+     <div class="fm-token" id="fm-token" data-tone="lime" aria-hidden="true"><span class="fm-halo"></span><span class="fm-core"></span></div>
+     <div class="fm-list">
+      <div class="fm-card" data-mstation="grill">
+       <div class="fm-row"><span class="fm-name">Draft / Grill</span><span class="fm-sub">Spec + ADR</span></div>
+       <div class="fm-callout"></div>
+      </div>
+      <div class="fm-card" data-mstation="cp1">
+       <div class="fm-row"><span class="fm-name">Checkpoint 1</span><span class="fm-sub">approve-spec</span><span class="fm-right"><span class="fm-badge" id="m-gate1">WAIT</span></span></div>
+       <div class="fm-callout"></div>
+      </div>
+      <div class="fm-worktree">
+       <div class="fm-wt-label">Isolated Git Worktree · Protected Tests &amp; CI</div>
+       <div class="fm-card" data-mstation="imp">
+        <div class="fm-row"><span class="fm-name">Implementing</span><span class="fm-sub" id="m-imp-sub">Attempt 1/3</span><span class="fm-right"><span class="fm-gear" aria-hidden="true"></span></span></div>
+        <div class="fm-callout"></div>
+       </div>
+       <div class="fm-card" data-mstation="ver">
+        <div class="fm-row"><span class="fm-name">Verifying</span><span class="fm-sub">dotnet gate</span><span class="fm-right"><span class="fm-leds"><i class="fm-led" id="m-led-build"></i>build <i class="fm-led" id="m-led-test"></i>test</span></span></div>
+        <div class="fm-callout"></div>
+       </div>
+       <div class="fm-card" data-mstation="rev">
+        <div class="fm-row"><span class="fm-name">Reviewing</span><span class="fm-sub">ADR-009 scan</span></div>
+        <div class="fm-callout"></div>
+       </div>
+       <div class="fm-retry-bar" id="m-retry-bar">↺ Retry loop · max 3 attempts</div>
+      </div>
+      <div class="fm-card fm-esc" data-mstation="esc">
+       <div class="fm-row"><span class="fm-name">Escalated</span><span class="fm-sub">Human review</span></div>
+       <div class="fm-callout"></div>
+      </div>
+      <div class="fm-card" data-mstation="cp2">
+       <div class="fm-row"><span class="fm-name">Checkpoint 2</span><span class="fm-sub">accept --merge</span><span class="fm-right"><span class="fm-badge" id="m-gate2">WAIT</span></span></div>
+       <div class="fm-callout"></div>
+      </div>
+      <div class="fm-card" data-mstation="acc">
+       <div class="fm-row"><span class="fm-name">Accepted</span><span class="fm-sub">Scale level</span><span class="fm-right"><svg width="20" height="14" viewBox="0 0 24 16" aria-hidden="true"><line x1="2" y1="8" x2="22" y2="8" stroke="#CAFF00" stroke-width="2" stroke-linecap="round"/><polygon points="12,2 16,8 12,14 8,8" fill="#CAFF00"/></svg></span></div>
+       <div class="fm-callout"></div>
+      </div>
+     </div>
+    </div>
    </div>
 
    <div class="factory-foot">
@@ -1124,6 +1273,20 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
     const ledBuild = document.getElementById('led-build');
     const ledTest = document.getElementById('led-test');
 
+    const mWrap = document.getElementById('fm-wrap');
+    const mToken = document.getElementById('fm-token');
+    const mImpSub = document.getElementById('m-imp-sub');
+    const mLedBuild = document.getElementById('m-led-build');
+    const mLedTest = document.getElementById('m-led-test');
+    const mGate1 = document.getElementById('m-gate1');
+    const mGate2 = document.getElementById('m-gate2');
+    const mRetryBar = document.getElementById('m-retry-bar');
+    const mStations = {};
+    document.querySelectorAll('#factory-mobile [data-mstation]').forEach((el) => {
+      mStations[el.getAttribute('data-mstation')] = el;
+    });
+    let lastMobileStation = 'grill';
+
     const statusPill = document.getElementById('f-status');
     const statusText = document.getElementById('f-status-text');
     const logEl = document.getElementById('f-log');
@@ -1275,13 +1438,40 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
       calloutBg.setAttribute('width', boxW.toFixed(1));
     }
 
+    function updateMobileToken(stationKey, tone, calloutLabel, retrying) {
+      if (!mWrap || !mToken) return;
+      lastMobileStation = stationKey || lastMobileStation;
+      const card = mStations[lastMobileStation];
+      if (card) {
+        const wrapRect = mWrap.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        if (wrapRect.height > 0 && cardRect.height > 0) {
+          const ty = cardRect.top - wrapRect.top + cardRect.height / 2;
+          mToken.style.setProperty('--ty', ty.toFixed(1) + 'px');
+        }
+        const co = card.querySelector('.fm-callout');
+        if (co && calloutLabel) co.textContent = calloutLabel;
+      }
+      mToken.setAttribute('data-tone', tone || 'lime');
+      if (mRetryBar) mRetryBar.classList.toggle('retrying', !!retrying);
+    }
+
     function resetStations() {
       Object.values(stations).forEach((el) => {
         el.classList.remove('is-active', 'is-pass', 'is-warn', 'is-fail', 'gate-open');
       });
+      Object.values(mStations).forEach((el) => {
+        el.classList.remove('is-active', 'is-pass', 'is-warn', 'is-fail');
+      });
       ledBuild.setAttribute('fill', '#363636');
       ledTest.setAttribute('fill', '#363636');
       impSub.textContent = 'Attempt 1/3';
+      if (mLedBuild) mLedBuild.style.background = '#363636';
+      if (mLedTest) mLedTest.style.background = '#363636';
+      if (mImpSub) mImpSub.textContent = 'Attempt 1/3';
+      if (mGate1) { mGate1.textContent = 'WAIT'; mGate1.classList.remove('open'); }
+      if (mGate2) { mGate2.textContent = 'WAIT'; mGate2.classList.remove('open'); }
+      if (mRetryBar) mRetryBar.classList.remove('retrying');
     }
 
     function renderLog(items) {
@@ -1309,17 +1499,34 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
       clearFactoryAnim();
       resetStations();
       const s = SCENARIOS[scenarioKey].staticSummary;
-      s.passed.forEach((k) => stations[k].classList.add('is-pass'));
+      s.passed.forEach((k) => {
+        stations[k].classList.add('is-pass');
+        if (mStations[k]) mStations[k].classList.add('is-pass');
+      });
       stations[s.station].classList.remove('is-pass');
       stations[s.station].classList.add(s.tone === 'red' ? 'is-warn' : 'is-active');
-      if (s.gates[0]) stations.cp1.classList.add('gate-open');
-      if (s.gates[1]) stations.cp2.classList.add('gate-open');
+      if (mStations[s.station]) {
+        mStations[s.station].classList.remove('is-pass');
+        mStations[s.station].classList.add(s.tone === 'red' ? 'is-warn' : 'is-active');
+      }
+      if (s.gates[0]) {
+        stations.cp1.classList.add('gate-open');
+        if (mGate1) { mGate1.textContent = 'OPEN'; mGate1.classList.add('open'); }
+      }
+      if (s.gates[1]) {
+        stations.cp2.classList.add('gate-open');
+        if (mGate2) { mGate2.textContent = 'OPEN'; mGate2.classList.add('open'); }
+      }
       ledBuild.setAttribute('fill', s.leds[0]);
       ledTest.setAttribute('fill', s.leds[1]);
       impSub.textContent = s.attempt;
+      if (mLedBuild) mLedBuild.style.background = s.leds[0];
+      if (mLedTest) mLedTest.style.background = s.leds[1];
+      if (mImpSub) mImpSub.textContent = s.attempt;
 
       const pt = COORDS[s.station];
       setTokenAppearance(s.tone, s.callout, pt[0], pt[1]);
+      updateMobileToken(s.station, s.tone, s.callout, false);
       statusPill.setAttribute('data-tone', s.tone);
       statusText.textContent = s.status;
       updateMetric(mWt, s.metrics.wt, s.tone === 'lime' ? 'lime' : 'amber');
@@ -1374,15 +1581,36 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           el.classList.add('is-pass');
         }
       });
+      Object.values(mStations).forEach((el) => {
+        if (el.classList.contains('is-active')) {
+          el.classList.remove('is-active');
+          el.classList.add('is-pass');
+        }
+      });
 
       const targetEl = stations[st.station];
-      if (st.gate1) stations.cp1.classList.add('gate-open');
-      if (st.gate2) stations.cp2.classList.add('gate-open');
-      if (st.attempt) impSub.textContent = st.attempt;
+      const mTargetEl = mStations[st.station];
+      if (st.gate1) {
+        stations.cp1.classList.add('gate-open');
+        if (mGate1) { mGate1.textContent = 'OPEN'; mGate1.classList.add('open'); }
+      }
+      if (st.gate2) {
+        stations.cp2.classList.add('gate-open');
+        if (mGate2) { mGate2.textContent = 'OPEN'; mGate2.classList.add('open'); }
+      }
+      if (st.attempt) {
+        impSub.textContent = st.attempt;
+        if (mImpSub) mImpSub.textContent = st.attempt;
+      }
       if (st.leds) {
         ledBuild.setAttribute('fill', st.leds[0]);
         ledTest.setAttribute('fill', st.leds[1]);
+        if (mLedBuild) mLedBuild.style.background = st.leds[0];
+        if (mLedTest) mLedTest.style.background = st.leds[1];
       }
+
+      const isRetrying = !!(st.path && st.path.indexOf('mp-retry-') === 0);
+      updateMobileToken(st.station, st.tone, st.callout, isRetrying);
 
       const travelMs = st.path ? Math.min(540, Math.floor(st.dur * 0.45)) : 0;
       const startCoord = COORDS[st.station];
@@ -1394,6 +1622,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         if (paused) return;
         targetEl.classList.remove('is-pass', 'is-fail', 'is-warn');
         targetEl.classList.add(st.stationState || 'is-active');
+        if (mTargetEl) {
+          mTargetEl.classList.remove('is-pass', 'is-fail', 'is-warn');
+          mTargetEl.classList.add(st.stationState || 'is-active');
+        }
+        updateMobileToken(st.station, st.tone, st.callout, isRetrying);
 
         statusPill.setAttribute('data-tone', st.tone);
         statusText.textContent = st.status;
@@ -1458,6 +1691,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
     if (restartBtn) {
       restartBtn.addEventListener('click', () => startScenario(activeScenario));
     }
+
+    window.addEventListener('resize', () => {
+      updateMobileToken(lastMobileStation, mToken ? mToken.getAttribute('data-tone') : 'lime');
+    }, { passive: true });
 
     startScenario('stub');
   }
