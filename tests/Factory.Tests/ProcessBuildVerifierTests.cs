@@ -213,6 +213,58 @@ public sealed class ProcessBuildVerifierTests : IDisposable
     }
 
     [Fact]
+    public void DotNetAdapter_BuildSteps_DisablesBuildServers_WithAndWithoutTargetPath()
+    {
+        var adapter = new DotNetVerificationAdapter(
+            new ProcessVerificationStepRunner(new ProcessVerificationOptions(_workspaceRoot, _logDirectory)));
+
+        var withoutTargetPath = adapter.BuildSteps(new VerificationTarget(DotNetVerificationAdapter.StackId, "."));
+        var withTargetPath = adapter.BuildSteps(
+            new VerificationTarget(DotNetVerificationAdapter.StackId, ".", TargetPath: "App.slnx"));
+
+        var buildWithout = Assert.Single(withoutTargetPath, step => step.Name == "build");
+        var buildWith = Assert.Single(withTargetPath, step => step.Name == "build");
+
+        Assert.Equal(["build", "--nologo", "--disable-build-servers"], buildWithout.Arguments);
+        Assert.Equal(["build", "App.slnx", "--nologo", "--disable-build-servers"], buildWith.Arguments);
+    }
+
+    [Fact]
+    public async Task StepRunner_DetachedGrandchildHoldingPipe_ReturnsExitCodeAndCapturedOutputWithoutHanging()
+    {
+        var grandchildPidFile = Path.Combine(_workspaceRoot, "detached-grandchild.pid");
+        var runner = new ProcessVerificationStepRunner(new ProcessVerificationOptions(
+            _workspaceRoot,
+            _logDirectory,
+            defaultTimeout: TimeSpan.FromSeconds(60)));
+
+        var target = new VerificationTarget("custom", ".");
+        var step = CreateDetachedGrandchildStep("detached-grandchild", grandchildPidFile, sleepSeconds: 30);
+
+        try
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var result = await runner.RunStepAsync(new VerificationStepRequest("WI-DETACHED", target, step));
+            stopwatch.Stop();
+
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(10),
+                $"Expected RunStepAsync not to wait for the detached grandchild, took {stopwatch.Elapsed}.");
+            Assert.True(result.Succeeded, result.Summary);
+            Assert.False(result.TimedOut);
+            Assert.Equal(0, result.ExitCode);
+            Assert.False(string.IsNullOrWhiteSpace(result.LogFilePath));
+
+            var log = await File.ReadAllTextAsync(result.LogFilePath);
+            Assert.Contains("CHILD_OUTPUT_BEFORE_DETACHED_GRANDCHILD", log);
+        }
+        finally
+        {
+            await KillRecordedProcessAsync(grandchildPidFile);
+        }
+    }
+
+    [Fact]
     public async Task PersistedWorkItemContextJson_AndSummary_ContainNoRawLogs_OnlyConciseSummaryAndLogReference()
     {
         var runner = new ProcessVerificationStepRunner(new ProcessVerificationOptions(
@@ -362,6 +414,52 @@ public sealed class ProcessBuildVerifierTests : IDisposable
             name,
             "/bin/sh",
             ["-c", script, "sh", childPidFile, sleepSeconds.ToString(CultureInfo.InvariantCulture)]);
+    }
+
+    // The grandchild inherits stdout/stderr and outlives the child, holding the pipe open like a reused MSBuild node.
+    private static VerificationStep CreateDetachedGrandchildStep(string name, string grandchildPidFile, int sleepSeconds)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new VerificationStep(
+                name,
+                "cmd.exe",
+                ["/c", $"echo CHILD_OUTPUT_BEFORE_DETACHED_GRANDCHILD & start \"\" /b ping -n {sleepSeconds + 1} 127.0.0.1 & exit /b 0"]);
+        }
+
+        const string script = "printf 'CHILD_OUTPUT_BEFORE_DETACHED_GRANDCHILD\\n'; sleep \"$2\" & printf '%s' \"$!\" > \"$1\"; exit 0";
+        return new VerificationStep(
+            name,
+            "/bin/sh",
+            ["-c", script, "sh", grandchildPidFile, sleepSeconds.ToString(CultureInfo.InvariantCulture)]);
+    }
+
+    private static async Task KillRecordedProcessAsync(string pidFile)
+    {
+        if (!File.Exists(pidFile))
+        {
+            return;
+        }
+
+        if (!int.TryParse(await File.ReadAllTextAsync(pidFile), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid))
+        {
+            return;
+        }
+
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            proc.Kill(entireProcessTree: true);
+            await proc.WaitForExitAsync();
+        }
+        catch (ArgumentException)
+        {
+            // Process already exited.
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited.
+        }
     }
 
     private static VerificationStep CreateNoisyOutputStep(string name, int lineCount)

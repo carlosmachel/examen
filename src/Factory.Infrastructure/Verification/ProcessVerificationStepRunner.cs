@@ -13,6 +13,7 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
 {
     private static readonly TimeSpan PostKillWaitGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PostKillOutputDrainGrace = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan PostExitOutputDrainGrace = TimeSpan.FromSeconds(2);
 
     private readonly ProcessVerificationOptions _options;
     private readonly SafePathGuard _workspaceGuard;
@@ -233,8 +234,8 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         CancellationToken cancellationToken)
     {
         // Start reading stdout/stderr asynchronously before WaitForExitAsync to prevent pipe buffer deadlocks.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var stdoutCapture = OutputCapture.Start(process.StandardOutput);
+        var stderrCapture = OutputCapture.Start(process.StandardError);
 
         using var timeoutCts = new CancellationTokenSource(execution.Timeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
@@ -244,15 +245,23 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
             await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
             var exitCode = process.ExitCode;
 
-            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
-            return (false, exitCode, stdoutTask.Result, stderrTask.Result);
+            // A detached grandchild (e.g. a reused MSBuild node) can inherit the pipes and keep them open long
+            // after the child exits, so EOF is awaited only for a bounded grace and the exit code stays authoritative.
+            var (exitStdout, exitStderr) = await DrainOutputWithTimeoutAsync(
+                stdoutCapture,
+                stderrCapture,
+                PostExitOutputDrainGrace).ConfigureAwait(false);
+            return (false, exitCode, exitStdout, exitStderr);
         }
         catch (OperationCanceledException)
         {
             TryKillProcessTree(process);
             await WaitBrieflyAfterKillAsync(process).ConfigureAwait(false);
 
-            var (stdout, stderr) = await DrainOutputWithTimeoutAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+            var (stdout, stderr) = await DrainOutputWithTimeoutAsync(
+                stdoutCapture,
+                stderrCapture,
+                PostKillOutputDrainGrace).ConfigureAwait(false);
 
             if (cancellationToken.IsCancellationRequested)
             {
@@ -302,29 +311,18 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
     }
 
     private static async Task<(string Stdout, string Stderr)> DrainOutputWithTimeoutAsync(
-        Task<string> stdoutTask,
-        Task<string> stderrTask)
+        OutputCapture stdoutCapture,
+        OutputCapture stderrCapture,
+        TimeSpan grace)
     {
-        _ = stdoutTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        _ = stderrTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        using var graceCts = new CancellationTokenSource();
+        var allOutputs = Task.WhenAll(stdoutCapture.Completion, stderrCapture.Completion);
+        var graceDelay = Task.Delay(grace, graceCts.Token);
 
-        try
-        {
-            var allOutputs = Task.WhenAll(stdoutTask, stderrTask);
-            var completed = await Task.WhenAny(allOutputs, Task.Delay(PostKillOutputDrainGrace)).ConfigureAwait(false);
-            if (completed == allOutputs)
-            {
-                await allOutputs.ConfigureAwait(false);
-            }
-        }
-        catch
-        {
-            // Ignore stream faults after forced kill.
-        }
+        await Task.WhenAny(allOutputs, graceDelay).ConfigureAwait(false);
+        await graceCts.CancelAsync().ConfigureAwait(false);
 
-        var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
-        var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
-        return (stdout, stderr);
+        return (stdoutCapture.Snapshot(), stderrCapture.Snapshot());
     }
 
     private async Task<(string? LogFilePath, string? LogWriteError)> TryWriteLogAsync(StepExecutionOutcome outcome)
@@ -568,6 +566,62 @@ public sealed class ProcessVerificationStepRunner : IVerificationStepRunner
         }
 
         return string.Concat(text.AsSpan(0, maxLength - 3), "...");
+    }
+
+    // Reads a redirected stream incrementally so that output already emitted survives even when EOF never
+    // arrives (pipe held by a detached grandchild) or the pipe is closed underneath it by process.Dispose().
+    private sealed class OutputCapture
+    {
+        private const int ChunkSize = 4096;
+
+        private readonly StringBuilder _buffer = new();
+        private readonly Lock _gate = new();
+
+        private OutputCapture()
+        {
+        }
+
+        public Task Completion { get; private set; } = Task.CompletedTask;
+
+        public static OutputCapture Start(StreamReader reader)
+        {
+            var capture = new OutputCapture();
+            capture.Completion = capture.PumpAsync(reader);
+            return capture;
+        }
+
+        public string Snapshot()
+        {
+            lock (_gate)
+            {
+                return _buffer.ToString();
+            }
+        }
+
+        private async Task PumpAsync(StreamReader reader)
+        {
+            var chunk = new char[ChunkSize];
+            try
+            {
+                int read;
+                while ((read = await reader.ReadAsync(chunk.AsMemory(), CancellationToken.None).ConfigureAwait(false)) > 0)
+                {
+                    Append(chunk, read);
+                }
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or IOException)
+            {
+                // The pipe was closed by process.Dispose() while a detached grandchild still held it open.
+            }
+        }
+
+        private void Append(char[] chunk, int count)
+        {
+            lock (_gate)
+            {
+                _buffer.Append(chunk, 0, count);
+            }
+        }
     }
 
     private sealed record ResolvedStepExecution(

@@ -29,8 +29,8 @@ public sealed class DotNetVerificationAdapter : IStackVerificationAdapter
         var trimmedTargetPath = hasTargetPath ? target.TargetPath!.Trim() : null;
 
         IReadOnlyList<string> buildArgs = trimmedTargetPath is not null
-            ? ["build", trimmedTargetPath, "--nologo"]
-            : ["build", "--nologo"];
+            ? ["build", trimmedTargetPath, "--nologo", "--disable-build-servers"]
+            : ["build", "--nologo", "--disable-build-servers"];
 
         IReadOnlyList<string> testArgs = trimmedTargetPath is not null
             ? ["test", trimmedTargetPath, "--no-build", "--nologo"]
