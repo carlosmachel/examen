@@ -180,8 +180,11 @@ internal sealed class GitProcessRunner
 
         try
         {
+            using var graceCts = new CancellationTokenSource();
             var allOutputs = Task.WhenAll(stdoutTask, stderrTask);
-            var completed = await Task.WhenAny(allOutputs, Task.Delay(PostKillOutputDrainGrace)).ConfigureAwait(false);
+            var graceDelay = Task.Delay(PostKillOutputDrainGrace, graceCts.Token);
+            var completed = await Task.WhenAny(allOutputs, graceDelay).ConfigureAwait(false);
+            await graceCts.CancelAsync().ConfigureAwait(false);
             if (completed == allOutputs)
             {
                 await allOutputs.ConfigureAwait(false);
