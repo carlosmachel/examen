@@ -488,3 +488,6 @@ $RECYCLE.BIN/
 
 # Stray dotnet artifacts created when HOME pointed at the repo
 Library/
+
+# Examen runtime state
+.examen/

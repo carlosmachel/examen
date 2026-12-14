@@ -1,10 +1,10 @@
-# Contributing to SoftwareFactory
+# Contributing to Examen
 
-Thanks for your interest in SoftwareFactory. This project keeps a strict quality floor: every change must build with zero warnings, keep the full offline test suite green, and respect the architecture boundaries described below. Please read this guide, [AGENTS.md](AGENTS.md) and [docs/CODING-STANDARDS.md](docs/CODING-STANDARDS.md) before opening a pull request.
+Thanks for your interest in Examen. This project keeps a strict quality floor: every change must build with zero warnings, keep the full offline test suite green, and respect the architecture boundaries described below. Please read this guide, [AGENTS.md](AGENTS.md) and [docs/CODING-STANDARDS.md](docs/CODING-STANDARDS.md) before opening a pull request.
 
 ## 1. Clean-Room Rules
 
-SoftwareFactory is a **clean-room** implementation.
+Examen is a **clean-room** implementation.
 
 - Never copy, paraphrase or reuse code, prompts, rule sets, configuration, names or identifiers from external commercial projects or proprietary products.
 - Design from first principles and public specifications only (for example the MCP specification, the official `ModelContextProtocol` C# SDK documentation, and .NET documentation).
@@ -16,10 +16,10 @@ Every pull request must pass both commands locally before review:
 
 ```bash
 # 0 warnings, 0 errors (TreatWarningsAsErrors=true, SonarAnalyzer.CSharp)
-dotnet build SoftwareFactory.slnx --no-incremental
+dotnet build Examen.slnx --no-incremental
 
 # 100% green, deterministic and offline
-dotnet test SoftwareFactory.slnx --no-build
+dotnet test Examen.slnx --no-build
 ```
 
 The same commands run in CI (`.github/workflows/ci.yml`) on every push and pull request to `main`.
@@ -29,14 +29,14 @@ The same commands run in CI (`.github/workflows/ci.yml`) on every push and pull 
 
 ## 3. Architecture Boundaries
 
-The project boundaries are enforced by `tests/Factory.Tests/ArchitectureBoundaryTests.cs`, and the build enforces the maintainability floor:
+The project boundaries are enforced by `tests/Examen.Tests/ArchitectureBoundaryTests.cs`, and the build enforces the maintainability floor:
 
-- `Factory.Core` stays pure: no `System.IO`, `System.Diagnostics.Process`, AI SDKs or `Spectre.Console`.
-- `Factory.Infrastructure` and `Factory.Agents` never reference each other.
-- `Factory.Cli` and `Factory.Mcp` are the only two Composition Roots. Neither references the other nor any LLM provider SDK directly. `ModelContextProtocol` lives only in `Factory.Mcp`, which never writes to `stdout`.
-- `Factory.Orchestrator` splits `Application/` (use cases shared by CLI and MCP) from the pure `Engine/` (`WorkflowEngine`, which depends only on `Factory.Core` and the BCL).
+- `Examen.Core` stays pure: no `System.IO`, `System.Diagnostics.Process`, AI SDKs or `Spectre.Console`.
+- `Examen.Infrastructure` and `Examen.Agents` never reference each other.
+- `Examen.Cli` and `Examen.Mcp` are the only two Composition Roots. Neither references the other nor any LLM provider SDK directly. `ModelContextProtocol` lives only in `Examen.Mcp`, which never writes to `stdout`.
+- `Examen.Orchestrator` splits `Application/` (use cases shared by CLI and MCP) from the pure `Engine/` (`WorkflowEngine`, which depends only on `Examen.Core` and the BCL).
 - Cognitive complexity `S3776 <= 15` is a build error in `src/`. Refactor into small, cohesive methods or classes instead of suppressing it.
-- **Zero `#pragma warning disable`** and no `.editorconfig` suppressions to hide analyzer warnings (`S3776`, `S107`, `S1144`, `CA*`). The only exception is a narrowly scoped `#pragma warning disable OPENAI001` around official `[Experimental("OPENAI001")]` OpenAI Responses API calls in `Factory.Agents/Providers`.
+- **Zero `#pragma warning disable`** and no `.editorconfig` suppressions to hide analyzer warnings (`S3776`, `S107`, `S1144`, `CA*`). The only exception is a narrowly scoped `#pragma warning disable OPENAI001` around official `[Experimental("OPENAI001")]` OpenAI Responses API calls in `Examen.Agents/Providers`.
 
 ## 4. Architecture Decision Records (ADRs)
 

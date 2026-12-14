@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report incorrect behavior in SoftwareFactory
+about: Report incorrect behavior in Examen
 title: "bug: "
 labels: bug
 assignees: ""
@@ -20,15 +20,15 @@ assignees: ""
 
 ## Actual Behavior
 
-<!-- Include relevant output from `factory status`, logs or stack traces. Never paste API keys or other secrets. -->
+<!-- Include relevant output from `examen status`, logs or stack traces. Never paste API keys or other secrets. -->
 
 ## Environment
 
-- Entry point: `Factory.Cli` / `Factory.Mcp` (MCP client and version, if relevant)
+- Entry point: `Examen.Cli` / `Examen.Mcp` (MCP client and version, if relevant)
 - OS:
 - .NET SDK version (`dotnet --version`):
 - Commit SHA:
 - LLM provider and API mode (`chat` / `responses`), or `--stub`:
-- `FACTORY_MCP_HITL_MODE` (if using `Factory.Mcp`):
+- `EXAMEN_MCP_HITL_MODE` (if using `Examen.Mcp`):
 
 ## Additional Context

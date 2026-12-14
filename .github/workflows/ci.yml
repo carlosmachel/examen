@@ -22,10 +22,10 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Restore
-        run: dotnet restore SoftwareFactory.slnx
+        run: dotnet restore Examen.slnx
 
       - name: Build
-        run: dotnet build SoftwareFactory.slnx --no-incremental --no-restore
+        run: dotnet build Examen.slnx --no-incremental --no-restore
 
       - name: Test
-        run: dotnet test SoftwareFactory.slnx --no-build --verbosity normal
+        run: dotnet test Examen.slnx --no-build --verbosity normal

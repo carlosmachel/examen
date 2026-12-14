@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Propose a new capability or a change to SoftwareFactory
+about: Propose a new capability or a change to Examen
 title: "feat: "
 labels: enhancement
 assignees: ""
@@ -18,6 +18,6 @@ assignees: ""
 
 ## Affected Projects / ADRs
 
-<!-- e.g. Factory.Core, Factory.Orchestrator (Engine/ or Application/), Factory.Mcp; related ADR-0NN -->
+<!-- e.g. Examen.Core, Examen.Orchestrator (Engine/ or Application/), Examen.Mcp; related ADR-0NN -->
 
 ## Additional Context

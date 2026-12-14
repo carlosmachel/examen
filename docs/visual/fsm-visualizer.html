@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SoftwareFactory — Passo a Passo da FSM (ADR-001)</title>
+  <title>Examen — Passo a Passo da FSM (ADR-001)</title>
   <style>
     :root {
       --bg: #09090b;
@@ -580,7 +580,7 @@
 <body>
   <header>
     <div>
-      <h1>SoftwareFactory.slnx — Guia Passo a Passo da FSM (ADR-001)</h1>
+      <h1>Examen.slnx — Guia Passo a Passo da FSM (ADR-001)</h1>
       <div class="subtitle">Avance 1 transição por vez para entender HITL 1, <code class="mono">MaxAttempts = 3</code>, Circuit Breaker e HITL 2</div>
     </div>
 
@@ -588,8 +588,8 @@
       <button id="tab-sc2" class="tab-active tab-danger">🔥 Roteiro: Estouro MaxAttempts (12 passos)</button>
       <button id="tab-sc1">✅ Roteiro: Retry + Aceite (7 passos)</button>
       <button id="tab-free">🧪 Modo Livre (Manual)</button>
-      <label class="file-btn" title="Carrega um JSON real salvo em .factory/work-items/">
-        📂 Abrir JSON (.factory)
+      <label class="file-btn" title="Carrega um JSON real salvo em .examen/work-items/">
+        📂 Abrir JSON (.examen)
         <input type="file" id="json-upload" accept=".json" hidden />
       </label>
     </div>
@@ -619,7 +619,7 @@
     <section class="card">
       <div class="owner-banner cat-neutral" id="owner-banner">
         <span id="owner-text">📦 Início — Item criado em Draft</span>
-        <span class="atomic-pill mono" id="atomic-pill">💾 .factory/work-items/WI-002.json</span>
+        <span class="atomic-pill mono" id="atomic-pill">💾 .examen/work-items/WI-002.json</span>
       </div>
 
       <div class="canvas-wrap">
@@ -871,28 +871,28 @@
     // =========================================================================
     const CODE = {
       create: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "Create()",
         html: `public const int DefaultMaxAttempts = 3;\n` +
               `<span class="hl-line">state: WorkItemState.Draft, failedAttemptCount: 0, maxAttempts: 3</span>` +
               `isSpecApproved: false;`
       },
       submitSpec: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "SubmitForSpecApproval()",
         html: `EnsureState(WorkItemState.Draft, WorkItemState.AwaitingSpecApproval);\n` +
               `SpecPath = specPath; AdrPath = adrPath;\n` +
               `<span class="hl-line hitl">TransitionTo(WorkItemState.AwaitingSpecApproval, ...);</span>`
       },
       approveSpec: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "ApproveSpec() — HITL 1",
         html: `EnsureState(WorkItemState.AwaitingSpecApproval, WorkItemState.Implementing);\n` +
               `<span class="hl-line hitl">IsSpecApproved = true; // destrava o loop autônomo</span>` +
               `<span class="hl-line hitl">TransitionTo(WorkItemState.Implementing, ...);</span>`
       },
       beginVerify: {
-        file: "src/Factory.Orchestrator/Engine/WorkflowEngine.cs",
+        file: "src/Examen.Orchestrator/Engine/WorkflowEngine.cs",
         method: "RunAutonomousLoopAsync()",
         html: `while (context.CanRunAutonomousStep) {\n` +
               `  var agentResult = await _codingAgent.ExecuteAsync(context);\n` +
@@ -900,7 +900,7 @@
               `  await _store.SaveAsync(context);\n}`
       },
       failRetry: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "RecordVerificationFailure()",
         html: `<span class="hl-line">FailedAttemptCount++; // ainda abaixo do teto (&lt; 3)</span>` +
               `LastFailureReason = failureReason;\n` +
@@ -908,7 +908,7 @@
               `<span class="hl-line">TransitionTo(WorkItemState.Implementing, ...); // tenta de novo</span>`
       },
       failEscalate: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "RecordVerificationFailure() — TETO!",
         html: `<span class="hl-line danger">FailedAttemptCount++; // chegou em 3!</span>` +
               `<span class="hl-line danger">if (FailedAttemptCount >= MaxAttempts) // 3 >= 3 → TRUE</span>` +
@@ -916,14 +916,14 @@
               `// WorkflowEngine vê CanRunAutonomousStep == false e PARA o while!`
       },
       resume: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "ResumeFromEscalation()",
         html: `EnsureState(WorkItemState.EscalatedToHuman, WorkItemState.Implementing);\n` +
               `<span class="hl-line hitl">FailedAttemptCount = 0; // zera o contador para novo orçamento de 3</span>` +
               `<span class="hl-line hitl">TransitionTo(WorkItemState.Implementing, guidance);</span>`
       },
       verifyPass: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "RecordVerificationSuccess() — Gate HITL 2",
         html: `if (evidence is null || !evidence.IsSufficientForAcceptance)\n` +
               `  throw new InvalidStateTransitionException(...);\n` +
@@ -931,14 +931,14 @@
               `<span class="hl-line ok">TransitionTo(WorkItemState.AwaitingAcceptance, ...);</span>`
       },
       accept: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "Accept() — HITL 2",
         html: `EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);\n` +
               `<span class="hl-line ok">TransitionTo(WorkItemState.Accepted, "HITL 2 accepted...");</span>` +
               `// Estado terminal! Histórico completo salvo em JSON.`
       },
       custom: {
-        file: "src/Factory.Core/Domain/WorkItemContext.cs",
+        file: "src/Examen.Core/Domain/WorkItemContext.cs",
         method: "TransitionTo()",
         html: `<span class="hl-line">State = nextState;</span>` +
               `_transitionHistory.Add(new StateTransition(from, to, reason, actor));`
@@ -1167,7 +1167,7 @@
       clearTimeout(p._t);
       p._t = setTimeout(() => {
         p.classList.remove("flash");
-        p.textContent = `💾 .factory/work-items/${id}.json`;
+        p.textContent = `💾 .examen/work-items/${id}.json`;
       }, 850);
     }
 
@@ -1387,7 +1387,7 @@
       else if (e.key === "ArrowLeft") { stopPlay(); if (stepIndex > 0) { stepIndex--; renderStep(true); } }
     });
 
-    // Load real .factory/work-items/*.json into Step-by-Step Storyboard!
+    // Load real .examen/work-items/*.json into Step-by-Step Storyboard!
     document.getElementById("json-upload").onchange = e => {
       const file = e.target.files?.[0];
       if (!file) return;

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Examen.Agents/Examen.Agents.csproj" />
+    <Project Path="src/Examen.Cli/Examen.Cli.csproj" />
+    <Project Path="src/Examen.Core/Examen.Core.csproj" />
+    <Project Path="src/Examen.Infrastructure/Examen.Infrastructure.csproj" />
+    <Project Path="src/Examen.Mcp/Examen.Mcp.csproj" />
+    <Project Path="src/Examen.Orchestrator/Examen.Orchestrator.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Examen.Tests/Examen.Tests.csproj" />
+  </Folder>
+</Solution>

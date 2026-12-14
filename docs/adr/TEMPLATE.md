@@ -22,6 +22,6 @@
 
 <!-- Every "must/only/never" in Decision must appear here as a verifiable criterion: a test or a deterministic check (build, analyzer, script). -->
 
-1. `dotnet build SoftwareFactory.slnx` with **0 warnings, 0 errors**.
-2. `dotnet test SoftwareFactory.slnx --no-build` 100% green, with tests covering:
+1. `dotnet build Examen.slnx` with **0 warnings, 0 errors**.
+2. `dotnet test Examen.slnx --no-build` 100% green, with tests covering:
    - <criterion mapped to a "must/only/never" in Decision>
