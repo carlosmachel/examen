@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-26
-- **Related:** None
+- **Related:** ADR-004 (Factory.Cli Composition Root), ADR-012 (Factory.Mcp Server and Application Layer)
 
 ## Context
 
@@ -21,6 +21,22 @@ Build `SoftwareFactory.slnx` in C# / .NET (clean room) with `Microsoft.Agents.AI
    - `Factory.Agents`: specialized agents (`Microsoft.Agents.AI` / `IChatClient`) with typed contracts and restricted tools.
    - `Factory.Orchestrator`: composition point and deterministic flow engine.
 
+### Amendment (2026-12-14): Evolution from 4 to 6 Production Projects
+
+The original decision above is preserved as written on 2026-11-26. Since then the solution grew from 4 to 6 production projects without changing the axes of isolation:
+
+1. The 4 original library/engine projects (`Factory.Core`, `Factory.Infrastructure`, `Factory.Agents`, `Factory.Orchestrator`) remain, and their boundaries remain enforced by `ArchitectureBoundaryTests`:
+   - `Factory.Core` must never reference `Factory.Infrastructure`, `Factory.Agents`, `Factory.Orchestrator`, AI SDKs, `ModelContextProtocol`, `OpenTelemetry` or `System.Diagnostics.Process`.
+   - `Factory.Infrastructure` and `Factory.Agents` must never reference each other nor `Factory.Orchestrator`.
+2. Two thin executable Composition Roots were added on top of them:
+   - `Factory.Cli` (ADR-004): TUI (`Spectre.Console`) and CLI Composition Root.
+   - `Factory.Mcp` (ADR-012, ADR-013): MCP stdio server Composition Root; the only project that references `ModelContextProtocol`.
+   - Neither Composition Root references the other, and neither references LLM provider SDKs (`Azure.AI.OpenAI`, `Azure.Identity`, `Microsoft.Extensions.AI.OpenAI`, `OpenAI`) directly. `Factory.Mcp` never references `Spectre.Console`.
+   - No library/engine project references `Factory.Cli`, `Factory.Mcp`, `Spectre.Console`, `OpenTelemetry` or `ModelContextProtocol`.
+3. `Factory.Orchestrator` now houses two layers:
+   - `Application/`: the use-case layer shared by both Composition Roots (CLI and MCP), which legitimately composes `Factory.Infrastructure` and `Factory.Agents`.
+   - `Engine/`: the pure deterministic flow engine (`WorkflowEngine`), whose source must depend only on `Factory.Core` and the BCL.
+
 ### Alternatives Considered
 
 - **Three formal human gates from the start:** discarded at this stage to reduce operational friction and unnecessary intermediate states, keeping the automatic stop on the failure ceiling as the protection mechanism.
@@ -36,6 +52,17 @@ Build `SoftwareFactory.slnx` in C# / .NET (clean room) with `Microsoft.Agents.AI
 
 Not recorded at decision time.
 
+**Amendment (2026-12-14):** documentation now matches the 6 production projects that `ArchitectureBoundaryTests` already enforce. The `Application/` vs `Engine/` split inside `Factory.Orchestrator` is enforced at the source level (namespaces/usings), not at the assembly level, because both layers ship in one assembly.
+
 ## Verification Criteria
 
 Not recorded at decision time (pre-standard ADR). This section was added during the 2026-12-11 ADR standardization and does not amend the decision; enforcement lives in the existing test suite.
+
+### Amendment (2026-12-14) Verification Criteria
+
+1. `dotnet build SoftwareFactory.slnx` with **0 warnings, 0 errors**.
+2. `dotnet test SoftwareFactory.slnx --no-build` 100% green, with `ArchitectureBoundaryTests` covering:
+   - `Factory.Core` forbidden references: `FactoryCore_MustNotReferenceForbiddenAssemblies`.
+   - `Factory.Infrastructure` and `Factory.Agents` never referencing each other nor `Factory.Orchestrator`: `FactoryInfrastructure_And_FactoryAgents_MustNotReferenceEachOther`.
+   - `Factory.Orchestrator/Engine` depending only on `Factory.Core` and the BCL: `OrchestratorEngine_SourceMustDependOnlyOnFactoryCoreAndBcl`.
+   - No library/engine project referencing `Factory.Cli`, `Factory.Mcp`, `Spectre.Console`, `OpenTelemetry` or `ModelContextProtocol`; `Factory.Cli` and `Factory.Mcp` not referencing each other; `ModelContextProtocol` absent from `Factory.Cli`; `Spectre.Console` absent from `Factory.Mcp`; LLM provider SDKs absent from both Composition Roots, `Factory.Core` and `Factory.Orchestrator`: `InternalProjects_MustNotReferenceFactoryCli_AndCliMustNotReferenceLlmProviderSdksDirectly`.

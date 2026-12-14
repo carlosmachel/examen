@@ -5,7 +5,8 @@ Before editing any file in this repository:
 2. Respect all project boundaries enforced by `tests/Factory.Tests/ArchitectureBoundaryTests.cs`:
    - `Factory.Core` stays 100% pure (no `System.IO`, `System.Diagnostics.Process`, or AI SDKs).
    - `Factory.Infrastructure` and `Factory.Agents` never reference each other.
-   - `Factory.Cli` is the only Composition Root and TUI (`Spectre.Console`), with zero direct references to LLM provider SDKs.
+   - `Factory.Cli` (TUI, `Spectre.Console`) and `Factory.Mcp` (MCP stdio server) are the only two Composition Roots; neither references the other nor any LLM provider SDK directly. `ModelContextProtocol` is isolated to `Factory.Mcp`, which has zero `Spectre.Console` references.
+   - `Factory.Orchestrator` splits `Application/` (use cases shared by CLI and MCP) from the pure `Engine/` (`WorkflowEngine`, depending only on `Factory.Core` and the BCL).
 3. Do **not** add `#pragma warning disable` or `.editorconfig` suppressions to hide analyzer warnings (`S3776` cognitive complexity, `S107`, `S1144`, `CA*`). Refactor complex code into small, cohesive methods/classes instead (exception: narrowly scoped `#pragma warning disable OPENAI001` strictly for official `[Experimental("OPENAI001")]` OpenAI Responses API calls in `Factory.Agents/Providers`).
 4. Keep tests deterministic and offline (no live API keys), and add regression tests for every bug fix.
 5. Always verify both commands before reporting completion:

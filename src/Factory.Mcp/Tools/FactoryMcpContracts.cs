@@ -148,6 +148,91 @@ internal static class FactoryMcpJson
             })
         };
 
+    public static object CreateInitPayload(InitWorkItemOutcome outcome, string actor) =>
+        new
+        {
+            workItemId = outcome.WorkItem.Id,
+            title = outcome.WorkItem.Title,
+            state = outcome.WorkItem.State,
+            actor,
+            specPath = outcome.WorkItem.SpecPath,
+            adrPath = outcome.WorkItem.AdrPath,
+            workspaceRoot = outcome.Planes.WorkspaceRoot,
+            stateRoot = outcome.Planes.StateRoot,
+            workItemsDirectory = outcome.Planes.WorkItemsDirectory,
+            targets = outcome.WorkItem.VerificationTargets.Select(static t => new
+            {
+                stack = t.Stack,
+                workingDirectory = t.WorkingDirectory,
+                label = t.DisplayLabel
+            })
+        };
+
+    public static object CreateApproveSpecPayload(WorkItemContext item, HumanConfirmation confirmation) =>
+        new
+        {
+            workItemId = item.Id,
+            state = item.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            isSpecApproved = item.IsSpecApproved
+        };
+
+    public static object CreateDiffPayload(WorkItemDiffOutcome outcome, bool statOnly) =>
+        new
+        {
+            workItemId = outcome.WorkItem.Id,
+            state = outcome.WorkItem.State,
+            branchName = outcome.WorkItem.WorkspaceIsolation?.BranchName,
+            worktreePath = outcome.WorkItem.WorkspaceIsolation?.WorktreePath,
+            isActive = outcome.WorkItem.WorkspaceIsolation?.IsActive,
+            statOnly,
+            diff = outcome.DiffOutput
+        };
+
+    public static object CreateAcceptPayload(AcceptWorkItemOutcome outcome, HumanConfirmation confirmation) =>
+        new
+        {
+            workItemId = outcome.WorkItem.Id,
+            state = outcome.WorkItem.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            mergedIntoSource = outcome.MergedIntoSource,
+            branchName = outcome.FinalizedIsolation?.BranchName,
+            acceptedCommitSha = outcome.FinalizedIsolation?.AcceptedCommitSha,
+            sourceRepositoryRoot = outcome.FinalizedIsolation?.SourceRepositoryRoot
+        };
+
+    public static object CreateRequestChangesPayload(WorkItemContext item, HumanConfirmation confirmation) =>
+        new
+        {
+            workItemId = item.Id,
+            state = item.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            failedAttemptCount = item.FailedAttemptCount
+        };
+
+    public static object CreateResumePayload(WorkItemContext item, HumanConfirmation confirmation, bool returnToSpecApproval) =>
+        new
+        {
+            workItemId = item.Id,
+            state = item.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            returnToSpecApproval
+        };
+
+    public static object CreateRejectPayload(RejectWorkItemOutcome outcome, HumanConfirmation confirmation) =>
+        new
+        {
+            workItemId = outcome.WorkItem.Id,
+            state = outcome.WorkItem.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            rolledBackBranch = outcome.RolledBackBranch
+        };
+
     public static object CreateSmokeTestPayload(SmokeTestOutcome outcome, HumanConfirmation confirmation) =>
         new
         {

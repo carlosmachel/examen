@@ -369,6 +369,27 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
     }
 
     [Fact]
+    public async Task GitWorktree_PreexistingFactoryBranch_FailsFastBeforeCreatingWorktreesRootOrPruning()
+    {
+        InitializeGitDotNetRepo(_workspaceRoot);
+        RunGit(_workspaceRoot, "branch", "factory/wi-noside");
+        var staleEntryDir = Path.Combine(_workspaceRoot, ".git", "worktrees", "stale-entry");
+        Directory.CreateDirectory(staleEntryDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(staleEntryDir, "gitdir"),
+            Path.Combine(_tempRoot, "missing-worktree", ".git") + "\n");
+        var nonExistentWorktreesRoot = Path.Combine(_stateDir, "never-created-worktrees");
+        var item = CreateSpecApprovedWorkItem("WI-NOSIDE");
+
+        var ex = await Assert.ThrowsAsync<WorkspaceIsolationException>(
+            () => new GitWorktreeManager().PrepareAsync(_workspaceRoot, nonExistentWorktreesRoot, item));
+
+        Assert.Contains("Git branch 'factory/wi-noside' already exists", ex.Message);
+        Assert.False(Directory.Exists(nonExistentWorktreesRoot));
+        Assert.True(Directory.Exists(staleEntryDir), "git worktree prune must not run before the branch collision check.");
+    }
+
+    [Fact]
     public async Task GitWorktree_Reject_RemovesWorktreeDirectoryAndDeletesBranchCompletely()
     {
         InitializeGitDotNetRepo(_workspaceRoot);

@@ -2,12 +2,14 @@
 
 This repository follows a Clean Room C# / .NET 10 architecture enforced both by `ArchitectureBoundaryTests` and build-time static analysis (`TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `EnforceCodeStyleInBuild=true`, and `SonarAnalyzer.CSharp`).
 
-## 1. Project Boundaries (ADR-001..ADR-008)
+## 1. Project Boundaries (ADR-001 as amended 2026-12-14, ADR-004, ADR-012, ADR-013)
+Six production projects: four library/engine projects and two thin executable Composition Roots (`Factory.Cli`, `Factory.Mcp`).
 - **`Factory.Core`**: Pure domain model, deterministic FSM (`WorkItemContext`), and port interfaces. Zero references to `System.IO`, `System.Diagnostics.Process`, AI SDKs, `Spectre.Console`, or any other solution project.
-- **`Factory.Infrastructure`**: Deterministic OS/filesystem adapters (`SafePathGuard`, `JsonFileWorkItemStore`, `ProcessBuildVerifier`). Must never reference `Factory.Agents`, `Factory.Orchestrator`, `Factory.Cli`, AI SDKs, or `Spectre.Console`.
-- **`Factory.Agents`**: LLM agents (`NativeLlmCodingAgent`, `NativeGrillAgent`), ACI tools (`WorkspaceAciToolkit`), and provider registry (`LlmChatClientRegistry`). Must never reference `Factory.Infrastructure`, `Factory.Orchestrator`, `Factory.Cli`, or `Spectre.Console`.
-- **`Factory.Orchestrator`**: Deterministic `WorkflowEngine`. Must never reference `Factory.Cli`, LLM provider SDKs, or `Spectre.Console`.
-- **`Factory.Cli`**: Sole Composition Root and TUI (`Spectre.Console`). Must never reference LLM provider SDKs (`Azure.AI.OpenAI`, `Azure.Identity`, `Microsoft.Extensions.AI.OpenAI`, `OpenAI`) directly and must never own domain transition rules.
+- **`Factory.Infrastructure`**: Deterministic OS/filesystem adapters (`SafePathGuard`, `JsonFileWorkItemStore`, `ProcessBuildVerifier`). Must never reference `Factory.Agents`, `Factory.Orchestrator`, `Factory.Cli`, `Factory.Mcp`, AI SDKs, `ModelContextProtocol`, or `Spectre.Console`.
+- **`Factory.Agents`**: LLM agents (`NativeLlmCodingAgent`, `NativeGrillAgent`), ACI tools (`WorkspaceAciToolkit`), and provider registry (`LlmChatClientRegistry`). Must never reference `Factory.Infrastructure`, `Factory.Orchestrator`, `Factory.Cli`, `Factory.Mcp`, `ModelContextProtocol`, or `Spectre.Console`.
+- **`Factory.Orchestrator`**: Split into `Application/` (use-case services shared by both Composition Roots, which may compose `Factory.Infrastructure` and `Factory.Agents`) and the pure `Engine/` (deterministic `WorkflowEngine`, whose source depends only on `Factory.Core` and the BCL). Must never reference `Factory.Cli`, `Factory.Mcp`, LLM provider SDKs, `ModelContextProtocol`, or `Spectre.Console`.
+- **`Factory.Cli`** (ADR-004): Composition Root and TUI (`Spectre.Console`). Must never reference `Factory.Mcp`, `ModelContextProtocol`, or LLM provider SDKs (`Azure.AI.OpenAI`, `Azure.Identity`, `Microsoft.Extensions.AI.OpenAI`, `OpenAI`) directly and must never own domain transition rules.
+- **`Factory.Mcp`** (ADR-012, ADR-013): MCP stdio server Composition Root and the only project that references `ModelContextProtocol`. Must never reference `Factory.Cli`, `Spectre.Console`, or LLM provider SDKs directly, must never write to stdout, and must never own domain transition rules.
 
 ## 2. Maintainability & Decomposition
 - **Cognitive Complexity <= 15 (`S3776`):** Enforced as a build error in `src/`. Never disable `S3776` or add `#pragma warning disable` to hide complex methods — decompose into short, cohesive private helpers or dedicated classes.

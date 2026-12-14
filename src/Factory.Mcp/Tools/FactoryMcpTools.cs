@@ -81,24 +81,7 @@ public sealed class FactoryMcpTools
             };
 
             var outcome = await _workItemService.InitAsync(request, cancellationToken).ConfigureAwait(false);
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = outcome.WorkItem.Id,
-                title = outcome.WorkItem.Title,
-                state = outcome.WorkItem.State,
-                actor,
-                specPath = outcome.WorkItem.SpecPath,
-                adrPath = outcome.WorkItem.AdrPath,
-                workspaceRoot = outcome.Planes.WorkspaceRoot,
-                stateRoot = outcome.Planes.StateRoot,
-                workItemsDirectory = outcome.Planes.WorkItemsDirectory,
-                targets = outcome.WorkItem.VerificationTargets.Select(static t => new
-                {
-                    stack = t.Stack,
-                    workingDirectory = t.WorkingDirectory,
-                    label = t.DisplayLabel
-                })
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateInitPayload(outcome, actor));
         });
     }
 
@@ -119,14 +102,7 @@ public sealed class FactoryMcpTools
                 .ApproveSpecAsync(stateDir, workItemId, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = item.Id,
-                state = item.State,
-                actor = decision.Confirmation.AuditedActor,
-                hitlConfirmation = decision.Confirmation.Method,
-                isSpecApproved = item.IsSpecApproved
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateApproveSpecPayload(item, decision.Confirmation));
         });
     }
 
@@ -190,16 +166,7 @@ public sealed class FactoryMcpTools
                 .GetDiffAsync(stateDir, workItemId, statOnly, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = outcome.WorkItem.Id,
-                state = outcome.WorkItem.State,
-                branchName = outcome.WorkItem.WorkspaceIsolation?.BranchName,
-                worktreePath = outcome.WorkItem.WorkspaceIsolation?.WorktreePath,
-                isActive = outcome.WorkItem.WorkspaceIsolation?.IsActive,
-                statOnly,
-                diff = outcome.DiffOutput
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateDiffPayload(outcome, statOnly));
         });
     }
 
@@ -259,17 +226,7 @@ public sealed class FactoryMcpTools
                 .AcceptAsync(stateDir, workItemId, merge, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = outcome.WorkItem.Id,
-                state = outcome.WorkItem.State,
-                actor = decision.Confirmation.AuditedActor,
-                hitlConfirmation = decision.Confirmation.Method,
-                mergedIntoSource = outcome.MergedIntoSource,
-                branchName = outcome.FinalizedIsolation?.BranchName,
-                acceptedCommitSha = outcome.FinalizedIsolation?.AcceptedCommitSha,
-                sourceRepositoryRoot = outcome.FinalizedIsolation?.SourceRepositoryRoot
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateAcceptPayload(outcome, decision.Confirmation));
         });
     }
 
@@ -293,14 +250,7 @@ public sealed class FactoryMcpTools
                 .RequestChangesAsync(stateDir, workItemId, feedback, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = item.Id,
-                state = item.State,
-                actor = decision.Confirmation.AuditedActor,
-                hitlConfirmation = decision.Confirmation.Method,
-                failedAttemptCount = item.FailedAttemptCount
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateRequestChangesPayload(item, decision.Confirmation));
         });
     }
 
@@ -325,14 +275,7 @@ public sealed class FactoryMcpTools
                 .ResumeAsync(stateDir, workItemId, guidance, returnToSpecApproval, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = item.Id,
-                state = item.State,
-                actor = decision.Confirmation.AuditedActor,
-                hitlConfirmation = decision.Confirmation.Method,
-                returnToSpecApproval
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateResumePayload(item, decision.Confirmation, returnToSpecApproval));
         });
     }
 
@@ -356,14 +299,7 @@ public sealed class FactoryMcpTools
                 .RejectAsync(stateDir, workItemId, reason, decision.Confirmation.AuditedActor, cancellationToken)
                 .ConfigureAwait(false);
 
-            return FactoryMcpJson.Serialize(new
-            {
-                workItemId = outcome.WorkItem.Id,
-                state = outcome.WorkItem.State,
-                actor = decision.Confirmation.AuditedActor,
-                hitlConfirmation = decision.Confirmation.Method,
-                rolledBackBranch = outcome.RolledBackBranch
-            });
+            return FactoryMcpJson.Serialize(FactoryMcpJson.CreateRejectPayload(outcome, decision.Confirmation));
         });
     }
 }

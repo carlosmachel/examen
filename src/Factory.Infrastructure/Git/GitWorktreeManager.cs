@@ -221,15 +221,16 @@ public sealed class GitWorktreeManager : IWorkspaceIsolationManager
         var branchName = $"factory/{sanitizedId}";
         var worktreePath = Path.GetFullPath(Path.Combine(worktreesRoot, sanitizedId));
 
-        Directory.CreateDirectory(worktreesRoot);
-        await RunBestEffortAsync(sourceRepoRoot, ["worktree", "prune"], cancellationToken).ConfigureAwait(false);
-
+        // Collision check precedes every side effect so a refused run leaves the filesystem and git metadata untouched.
         if (await BranchExistsAsync(sourceRepoRoot, branchName, cancellationToken).ConfigureAwait(false))
         {
             throw new WorkspaceIsolationException(
                 $"Git branch '{branchName}' already exists in '{sourceRepoRoot}'. " +
                 $"Merge or delete '{branchName}' before running work item '{context.Id}', or pass '--no-worktree'.");
         }
+
+        Directory.CreateDirectory(worktreesRoot);
+        await RunBestEffortAsync(sourceRepoRoot, ["worktree", "prune"], cancellationToken).ConfigureAwait(false);
 
         RemoveOrphanedWorktreeDirectoryIfPresent(worktreesRoot, worktreePath);
 
