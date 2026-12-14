@@ -6,5 +6,9 @@ public enum AgentStopReason
     MaxIterationsReached,
     TimedOut,
     Cancelled,
-    Failed
+    Failed,
+
+    // ADR-017: a deterministic provider authentication/authorization/configuration failure. It is a property of
+    // the invocation environment, not of the work item, so it must never consume an attempt.
+    ConfigurationError
 }

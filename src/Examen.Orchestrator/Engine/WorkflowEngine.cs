@@ -3,12 +3,16 @@ using System.Globalization;
 using System.Text;
 using Examen.Core.Domain;
 using Examen.Core.Ports;
+using Examen.Core.Security;
 using Examen.Core.Telemetry;
 
 namespace Examen.Orchestrator.Engine;
 
 public sealed class WorkflowEngine
 {
+    private const string CodingRole = "coding";
+    private const string ReviewRole = "review";
+
     private readonly IWorkItemStore _store;
     private readonly ICodingAgent _codingAgent;
     private readonly IBuildVerifier _buildVerifier;
@@ -78,7 +82,7 @@ public sealed class WorkflowEngine
         var attemptNumber = context.FailedAttemptCount + 1;
         var startedAtUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
-        using var activity = StartStageActivity("examen.implementing", context.Id, attemptNumber, role: "coding");
+        using var activity = StartStageActivity("examen.implementing", context.Id, attemptNumber, role: CodingRole);
 
         var agentRequest = new AgentExecutionRequest(
             Context: context,
@@ -95,15 +99,25 @@ public sealed class WorkflowEngine
             AttemptNumber: attemptNumber,
             StartedAtUtc: startedAtUtc,
             DurationMs: stopwatch.ElapsedMilliseconds,
-            Succeeded: agentResult.Succeeded,
+            Succeeded: agentResult.Succeeded && agentResult.StopReason != AgentStopReason.ConfigurationError,
             StopReason: agentResult.StopReason,
             Provider: codingMetadata?.Provider,
             Model: codingMetadata?.Model,
             IterationsUsed: agentResult.IterationsUsed,
             TokenUsage: agentResult.TokenUsage,
             EstimatedCostUsd: codingMetadata?.PricingRate?.CalculateUsd(agentResult.TokenUsage),
-            Summary: agentResult.Summary);
+            Summary: SanitizeSummary(agentResult.StopReason, agentResult.Summary));
         RecordStageTelemetry(context, activity, telemetryRecord);
+
+        if (agentResult.StopReason == AgentStopReason.ConfigurationError)
+        {
+            throw await PersistProviderConfigurationErrorAsync(
+                context,
+                CodingRole,
+                codingMetadata,
+                FormatAgentStopFailureReason(agentResult),
+                cancellationToken);
+        }
 
         RecordModifiedFiles(agentResult.ModifiedFiles, accumulatedModifiedFiles);
         context.BeginVerification(actor: "orchestrator");
@@ -208,7 +222,7 @@ public sealed class WorkflowEngine
         var attemptNumber = context.FailedAttemptCount + 1;
         var startedAtUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
-        using var activity = StartStageActivity("examen.reviewing", context.Id, attemptNumber, role: "review");
+        using var activity = StartStageActivity("examen.reviewing", context.Id, attemptNumber, role: ReviewRole);
 
         var orderedModified = accumulatedModifiedFiles.Count > 0
             ? accumulatedModifiedFiles.OrderBy(static path => path, StringComparer.OrdinalIgnoreCase).ToArray()
@@ -232,15 +246,25 @@ public sealed class WorkflowEngine
             AttemptNumber: attemptNumber,
             StartedAtUtc: startedAtUtc,
             DurationMs: stopwatch.ElapsedMilliseconds,
-            Succeeded: reviewResult.IsApproved,
+            Succeeded: reviewResult.IsApproved && reviewResult.StopReason != AgentStopReason.ConfigurationError,
             StopReason: reviewResult.StopReason,
             Provider: reviewMetadata?.Provider,
             Model: reviewMetadata?.Model,
             IterationsUsed: reviewResult.IterationsUsed > 0 ? reviewResult.IterationsUsed : null,
             TokenUsage: reviewResult.TokenUsage,
             EstimatedCostUsd: reviewMetadata?.PricingRate?.CalculateUsd(reviewResult.TokenUsage),
-            Summary: reviewResult.Summary);
+            Summary: SanitizeSummary(reviewResult.StopReason, reviewResult.Summary));
         RecordStageTelemetry(context, activity, telemetryRecord);
+
+        if (reviewResult.StopReason == AgentStopReason.ConfigurationError)
+        {
+            throw await PersistProviderConfigurationErrorAsync(
+                context,
+                ReviewRole,
+                reviewMetadata,
+                reviewResult.ErrorMessage ?? reviewResult.Summary,
+                cancellationToken);
+        }
 
         if (reviewResult.IsApproved)
         {
@@ -255,6 +279,30 @@ public sealed class WorkflowEngine
 
         await _store.SaveAsync(context, cancellationToken);
     }
+
+    // ADR-017: a broken provider environment is not a defect of the work item. The telemetry is persisted, but the
+    // FSM is left untouched (no Verifying/Rejected transition, no attempt consumed, Evidence and LastFailureReason
+    // kept) so a re-run after fixing credentials resumes exactly where this one stopped.
+    private async Task<ProviderConfigurationException> PersistProviderConfigurationErrorAsync(
+        WorkItemContext context,
+        string role,
+        StageExecutionMetadata? metadata,
+        string cause,
+        CancellationToken cancellationToken)
+    {
+        await _store.SaveAsync(context, cancellationToken);
+        return new ProviderConfigurationException(
+            role,
+            metadata?.Provider,
+            metadata?.Model,
+            metadata?.Endpoint,
+            cause);
+    }
+
+    private static string SanitizeSummary(AgentStopReason stopReason, string summary) =>
+        stopReason == AgentStopReason.ConfigurationError
+            ? ProviderDiagnosticsSanitizer.RedactSecrets(summary)
+            : summary;
 
     // ADR-015: the stop reason is read from the persisted Implementing record (not from engine state) so the
     // feedback stays correct when a run resumes from Verifying in a new process.

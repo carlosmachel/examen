@@ -95,7 +95,7 @@ public sealed class ExamenCliApp
             await stderr.WriteLineAsync($"[PATH VIOLATION] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.PlaneOrPathViolation;
         }
-        catch (LlmConfigurationException ex)
+        catch (Exception ex) when (ex is LlmConfigurationException or ProviderConfigurationException)
         {
             await stderr.WriteLineAsync($"[CONFIGURATION ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.ConfigurationError;
