@@ -431,8 +431,11 @@ public sealed class McpLongRunningExecutionTests : IDisposable
     private static JsonValueKind ValueKindOrNull(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) ? value.ValueKind : JsonValueKind.Null;
 
-    private static JsonElement ParseText(CallToolResult result) =>
-        JsonDocument.Parse(Assert.IsType<TextContentBlock>(result.Content[0]).Text).RootElement.Clone();
+    private static JsonElement ParseText(CallToolResult result)
+    {
+        using var document = JsonDocument.Parse(Assert.IsType<TextContentBlock>(result.Content[0]).Text);
+        return document.RootElement.Clone();
+    }
 
     private static Func<string, string?> ProviderEnvironment
     {
@@ -491,7 +494,8 @@ public sealed class McpLongRunningExecutionTests : IDisposable
             var result = await Client.CallToolAsync(tool, args);
             var text = Assert.IsType<TextContentBlock>(result.Content[0]).Text;
             Assert.True(result.IsError != true, $"'{tool}' failed: {text}");
-            return (JsonDocument.Parse(text).RootElement.Clone(), text);
+            using var document = JsonDocument.Parse(text);
+            return (document.RootElement.Clone(), text);
         }
 
         public async Task<string> CallErrorAsync(string tool, Dictionary<string, object?> args)
