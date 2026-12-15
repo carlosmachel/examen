@@ -105,6 +105,11 @@ public sealed class ExamenCliApp
             await stderr.WriteLineAsync($"[WORKSPACE ISOLATION ERROR] {ex.Message}").ConfigureAwait(false);
             return CliExitCodes.DomainStateError;
         }
+        catch (WorkItemConcurrencyException ex)
+        {
+            await stderr.WriteLineAsync($"[CONCURRENCY ERROR] {ex.Message}").ConfigureAwait(false);
+            return CliExitCodes.DomainStateError;
+        }
         catch (Exception ex) when (ex is InvalidStateTransitionException
             or KeyNotFoundException
             or ArgumentException

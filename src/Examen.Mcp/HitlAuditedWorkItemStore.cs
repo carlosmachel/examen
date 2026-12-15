@@ -5,24 +5,31 @@ using ModelContextProtocol;
 namespace Examen.Mcp;
 
 // What the human saw in the confirmation form. The decision only applies to this exact work item version.
-internal sealed record WorkItemDecisionBaseline(WorkItemState State, IReadOnlyList<StateTransition> TransitionHistory)
+internal sealed record WorkItemDecisionBaseline(
+    WorkItemState State,
+    IReadOnlyList<StateTransition> TransitionHistory,
+    long Version = 0)
 {
     public static WorkItemDecisionBaseline Capture(WorkItemContext item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return new WorkItemDecisionBaseline(item.State, [.. item.TransitionHistory]);
+        return new WorkItemDecisionBaseline(item.State, [.. item.TransitionHistory], item.Version);
     }
 
     public bool Matches(WorkItemContext item) =>
-        item.State == State && item.TransitionHistory.SequenceEqual(TransitionHistory);
+        item.Version == Version
+        && item.State == State
+        && item.TransitionHistory.SequenceEqual(TransitionHistory);
 }
 
 // Wraps the store handed to ExamenWorkItemApplicationService for one HITL decision, so that Examen.Core and the
 // application layer stay untouched (ADR-013, section 6):
 // - LoadAsync is the post-answer reload: it refuses to proceed when the work item no longer matches the form
-//   (TOCTOU), which leaves only the reload-to-save window open (accepted residual risk in ADR-013).
+//   (TOCTOU), including its persisted version. The remaining reload-to-save window (ADR-013) is closed by the
+//   store's optimistic CAS (ADR-018): a concurrent write between reload and save makes the save fail.
 // - SaveAsync records how the human decision was confirmed in the reason of the transitions this call appended,
-//   within the single atomic write the application service already performs.
+//   within the atomic write the application service already performs. The annotated copy is a separate instance,
+//   so its new version is propagated back to the caller's context for the next save of the same operation.
 internal sealed class HitlAuditedWorkItemStore : IWorkItemStore
 {
     private readonly IWorkItemStore _inner;
@@ -63,10 +70,15 @@ internal sealed class HitlAuditedWorkItemStore : IWorkItemStore
         return item;
     }
 
-    public Task SaveAsync(WorkItemContext context, CancellationToken cancellationToken = default)
+    public async Task SaveAsync(WorkItemContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return _inner.SaveAsync(AnnotateNewTransitions(context), cancellationToken);
+        var annotated = AnnotateNewTransitions(context);
+        await _inner.SaveAsync(annotated, cancellationToken).ConfigureAwait(false);
+        if (!ReferenceEquals(annotated, context))
+        {
+            context.MarkPersistedVersion(annotated.Version);
+        }
     }
 
     public Task<bool> ExistsAsync(string workItemId, CancellationToken cancellationToken = default) =>

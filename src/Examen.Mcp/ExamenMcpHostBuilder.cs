@@ -1,6 +1,7 @@
 using Examen.Agents.Providers;
 using Examen.Core.Ports;
 using Examen.Infrastructure.Git;
+using Examen.Mcp.Runs;
 using Examen.Mcp.Tools;
 using Examen.Orchestrator.Application;
 using Microsoft.Extensions.AI;
@@ -47,7 +48,12 @@ public static class ExamenMcpHostBuilder
         services.AddSingleton(hitlOptions);
         services.AddSingleton(isolation);
         services.AddSingleton(new ExamenWorkItemApplicationService(isolation));
-        services.AddSingleton(new ExamenRunApplicationService(envReader, chatClientFactory, isolation));
+        var runService = new ExamenRunApplicationService(envReader, chatClientFactory, isolation);
+        services.AddSingleton(runService);
+        // ADR-018: one manager per server process, shared by examen_run and examen_run_start/status/cancel; as a
+        // hosted service it cancels active runs on shutdown and waits a bounded grace period for them.
+        services.AddSingleton(_ => new McpBackgroundRunManager(runService, new McpBackgroundRunOptions()));
+        services.AddHostedService(static provider => provider.GetRequiredService<McpBackgroundRunManager>());
         services.AddSingleton(new ExamenSmokeTestService(envReader));
 
         var assembly = typeof(ExamenMcpHostBuilder).Assembly;

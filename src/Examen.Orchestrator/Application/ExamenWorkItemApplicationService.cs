@@ -10,13 +10,16 @@ public sealed class ExamenWorkItemApplicationService
 {
     private readonly IWorkspaceIsolationManager _isolationManager;
     private readonly Func<string, IWorkItemStore> _storeFactory;
+    private readonly Func<string, IWorkItemExclusiveLock> _lockFactory;
 
     public ExamenWorkItemApplicationService(
         IWorkspaceIsolationManager? isolationManager = null,
-        Func<string, IWorkItemStore>? storeFactory = null)
+        Func<string, IWorkItemStore>? storeFactory = null,
+        Func<string, IWorkItemExclusiveLock>? lockFactory = null)
     {
         _isolationManager = isolationManager ?? new GitWorktreeManager();
         _storeFactory = storeFactory ?? (static workItemsDirectory => new JsonFileWorkItemStore(workItemsDirectory));
+        _lockFactory = lockFactory ?? (static workItemsDirectory => new FileWorkItemExclusiveLock(workItemsDirectory));
     }
 
     public async Task<InitWorkItemOutcome> InitAsync(
@@ -41,7 +44,16 @@ public sealed class ExamenWorkItemApplicationService
 
         var item = WorkItemContext.Create(request.WorkItemId, request.Title, request.MaxAttempts, targets);
         item.SubmitForSpecApproval(request.SpecPath, request.AdrPath, request.Actor);
-        await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+        }
+        catch (WorkItemConcurrencyException ex)
+        {
+            // ADR-018: a concurrent init won the race between ExistsAsync and the CAS write.
+            throw new DuplicateWorkItemException(
+                $"Work item '{request.WorkItemId}' already exists in '{planes.WorkItemsDirectory}' (created concurrently). {ex.Message}");
+        }
 
         return new InitWorkItemOutcome(item, planes);
     }
@@ -91,6 +103,8 @@ public sealed class ExamenWorkItemApplicationService
         return new WorkItemDiffOutcome(item, diffOutput);
     }
 
+    // ADR-018: resumable Git x FSM accept. Every step is checkpointed so a crash or cancellation between the Git
+    // side effects and the terminal save is repaired by simply running accept again.
     public async Task<AcceptWorkItemOutcome> AcceptAsync(
         string stateDir,
         string workItemId,
@@ -98,18 +112,25 @@ public sealed class ExamenWorkItemApplicationService
         string actor,
         CancellationToken cancellationToken = default)
     {
-        var store = CreateStoreForStateDir(stateDir);
-        var item = await LoadRequiredAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
+        var paths = ControlDataPlaneGuard.ResolveStateOnlyPaths(stateDir);
+        var store = _storeFactory(paths.WorkItemsDirectory);
+        await EnsureExistsAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
 
-        var (finalizedIsolation, mergedIntoSource) = await FinalizeAcceptedIsolationIfActiveAsync(
-            item,
-            mergeBranch,
-            cancellationToken).ConfigureAwait(false);
+        await using var exclusiveLock = _lockFactory(paths.WorkItemsDirectory).Acquire(workItemId);
+        var item = await LoadRequiredAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
+        item.EnsureCanAccept();
+
+        await FinalizeActiveIsolationAsync(store, item, cancellationToken).ConfigureAwait(false);
+        if (mergeBranch)
+        {
+            await MergeFinalizedIsolationAsync(item, cancellationToken).ConfigureAwait(false);
+        }
 
         item.Accept(actor);
-        await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+        await store.SaveAsync(item, CancellationToken.None).ConfigureAwait(false);
 
-        return new AcceptWorkItemOutcome(item, finalizedIsolation, mergedIntoSource);
+        var isolation = item.WorkspaceIsolation;
+        return new AcceptWorkItemOutcome(item, isolation, mergeBranch && isolation is { MergedIntoSource: true });
     }
 
     public async Task<WorkItemContext> RequestChangesAsync(
@@ -150,7 +171,11 @@ public sealed class ExamenWorkItemApplicationService
         string actor,
         CancellationToken cancellationToken = default)
     {
-        var store = CreateStoreForStateDir(stateDir);
+        var paths = ControlDataPlaneGuard.ResolveStateOnlyPaths(stateDir);
+        var store = _storeFactory(paths.WorkItemsDirectory);
+        await EnsureExistsAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
+
+        await using var exclusiveLock = _lockFactory(paths.WorkItemsDirectory).Acquire(workItemId);
         var item = await LoadRequiredAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
 
         string? rolledBackBranch = null;
@@ -167,7 +192,9 @@ public sealed class ExamenWorkItemApplicationService
         }
 
         item.Reject(reason, actor);
-        await store.SaveAsync(item, cancellationToken).ConfigureAwait(false);
+        // Once the rollback ran, the worktree and branch are gone: the matching state must be written even if the
+        // caller cancels now, or the persisted item would point at deleted Git artifacts.
+        await store.SaveAsync(item, CancellationToken.None).ConfigureAwait(false);
 
         return new RejectWorkItemOutcome(item, rolledBackBranch);
     }
@@ -194,16 +221,27 @@ public sealed class ExamenWorkItemApplicationService
             ?? throw new KeyNotFoundException($"Work item '{workItemId}' was not found.");
     }
 
-    private async Task<(WorkspaceIsolationInfo? FinalizedIsolation, bool MergedIntoSource)> FinalizeAcceptedIsolationIfActiveAsync(
+    public static async Task EnsureExistsAsync(
+        IWorkItemStore store,
+        string workItemId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (!await store.ExistsAsync(workItemId, cancellationToken).ConfigureAwait(false))
+        {
+            throw new KeyNotFoundException($"Work item '{workItemId}' was not found.");
+        }
+    }
+
+    // Step 1: commit and remove the worktree, then checkpoint, so a retry never tries to finalize twice.
+    private async Task FinalizeActiveIsolationAsync(
+        IWorkItemStore store,
         WorkItemContext item,
-        bool mergeBranch,
         CancellationToken cancellationToken)
     {
-        if (item.State != WorkItemState.AwaitingAcceptance
-            || item.Evidence is not { IsSufficientForAcceptance: true }
-            || item.WorkspaceIsolation is not { IsActive: true } activeIsolation)
+        if (item.WorkspaceIsolation is not { IsActive: true } activeIsolation)
         {
-            return (null, false);
+            return;
         }
 
         var finalizedIsolation = await _isolationManager.FinalizeAcceptedAsync(
@@ -212,16 +250,20 @@ public sealed class ExamenWorkItemApplicationService
             CollectSpecAndAdrPaths(item),
             cancellationToken).ConfigureAwait(false);
 
-        var mergedIntoSource = false;
-        if (mergeBranch)
+        item.MarkWorkspaceIsolationFinalized(finalizedIsolation.AcceptedCommitSha);
+        await store.SaveAsync(item, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    // Step 2: the merge itself is idempotent (ancestry check), so a crash before the terminal save is harmless.
+    private async Task MergeFinalizedIsolationAsync(WorkItemContext item, CancellationToken cancellationToken)
+    {
+        if (item.WorkspaceIsolation is not { IsActive: false, MergedIntoSource: false } finalized)
         {
-            await _isolationManager.MergeAcceptedBranchAsync(finalizedIsolation, cancellationToken)
-                .ConfigureAwait(false);
-            mergedIntoSource = true;
+            return;
         }
 
-        item.MarkWorkspaceIsolationFinalized(finalizedIsolation.AcceptedCommitSha);
-        return (finalizedIsolation, mergedIntoSource);
+        await _isolationManager.MergeAcceptedBranchAsync(finalized, cancellationToken).ConfigureAwait(false);
+        item.MarkWorkspaceIsolationMerged();
     }
 
     private static string[] CollectSpecAndAdrPaths(WorkItemContext item) =>

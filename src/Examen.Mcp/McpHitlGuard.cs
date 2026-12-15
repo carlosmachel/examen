@@ -72,6 +72,7 @@ internal static class McpHitlGuard
             or ExamenInputValidationException
             or InvalidStateTransitionException
             or DuplicateWorkItemException
+            or WorkItemConcurrencyException
             or LlmConfigurationException
             or ProviderConfigurationException
             or KeyNotFoundException

@@ -86,7 +86,8 @@ internal static class ExamenMcpJson
                     branchName = item.WorkspaceIsolation.BranchName,
                     baseCommitSha = item.WorkspaceIsolation.BaseCommitSha,
                     isActive = item.WorkspaceIsolation.IsActive,
-                    acceptedCommitSha = item.WorkspaceIsolation.AcceptedCommitSha
+                    acceptedCommitSha = item.WorkspaceIsolation.AcceptedCommitSha,
+                    mergedIntoSource = item.WorkspaceIsolation.MergedIntoSource
                 },
             evidence = item.Evidence is null
                 ? null
@@ -135,7 +136,8 @@ internal static class ExamenMcpJson
                     outputTokens = e.TokenUsage?.OutputTokens,
                     totalTokens = e.TokenUsage?.TotalTokens,
                     estimatedCostUsd = e.EstimatedCostUsd,
-                    summary = e.Summary
+                    summary = e.Summary,
+                    modifiedFiles = e.ModifiedFiles
                 })
             },
             transitions = item.TransitionHistory.Select(static h => new

@@ -12,6 +12,7 @@ public sealed class WorkflowEngine
 {
     private const string CodingRole = "coding";
     private const string ReviewRole = "review";
+    private const string CancelledByCallerSummary = "Stage was cancelled by the caller before completing.";
 
     private readonly IWorkItemStore _store;
     private readonly ICodingAgent _codingAgent;
@@ -44,7 +45,7 @@ public sealed class WorkflowEngine
             ?? throw new KeyNotFoundException($"Work item '{workItemId}' was not found in store.");
 
         runActivity?.SetTag(ExamenTelemetry.InitialState, context.State.ToString());
-        var accumulatedModifiedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var accumulatedModifiedFiles = SeedModifiedFilesFromHistory(context);
 
         try
         {
@@ -89,9 +90,8 @@ public sealed class WorkflowEngine
             AttemptNumber: attemptNumber,
             PreviousFailureSummary: context.LastFailureReason);
 
-        var agentResult = await _codingAgent.ExecuteAsync(agentRequest, cancellationToken);
+        var agentResult = await ExecuteCodingAgentAsync(agentRequest, cancellationToken);
         stopwatch.Stop();
-        cancellationToken.ThrowIfCancellationRequested();
 
         var codingMetadata = _telemetryMetadata?.Coding;
         var telemetryRecord = new ExecutionTelemetryRecord(
@@ -106,7 +106,14 @@ public sealed class WorkflowEngine
             IterationsUsed: agentResult.IterationsUsed,
             TokenUsage: agentResult.TokenUsage,
             EstimatedCostUsd: codingMetadata?.PricingRate?.CalculateUsd(agentResult.TokenUsage),
-            Summary: SanitizeSummary(agentResult.StopReason, agentResult.Summary));
+            Summary: SanitizeSummary(agentResult.StopReason, agentResult.Summary),
+            ModifiedFiles: NormalizeModifiedFiles(agentResult.ModifiedFiles));
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            throw await PersistCancelledStageAsync(context, activity, telemetryRecord, cancellationToken);
+        }
+
         RecordStageTelemetry(context, activity, telemetryRecord);
 
         if (agentResult.StopReason == AgentStopReason.ConfigurationError)
@@ -128,6 +135,27 @@ public sealed class WorkflowEngine
         }
 
         await _store.SaveAsync(context, cancellationToken);
+    }
+
+    // ADR-018: an agent that throws on caller cancellation has spent nothing the engine can measure, but the stage
+    // still gets a Cancelled record so the ledger shows the interrupted attempt.
+    private async Task<AgentExecutionResult> ExecuteCodingAgentAsync(
+        AgentExecutionRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _codingAgent.ExecuteAsync(request, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new AgentExecutionResult(
+                Succeeded: false,
+                StopReason: AgentStopReason.Cancelled,
+                Summary: CancelledByCallerSummary,
+                ModifiedFiles: [],
+                IterationsUsed: 0);
+        }
     }
 
     // ADR-015: a budget stop (iteration cap or timeout) says nothing about whether the code is wrong, so the
@@ -157,34 +185,28 @@ public sealed class WorkflowEngine
         var stopwatch = Stopwatch.StartNew();
         using var activity = StartStageActivity("examen.verifying", context.Id, attemptNumber, role: "verifier");
 
-        var verification = await _buildVerifier.VerifyAsync(context, cancellationToken);
+        var verification = await VerifyOrNullWhenCancelledAsync(context, cancellationToken);
         stopwatch.Stop();
+
+        if (verification is null || cancellationToken.IsCancellationRequested)
+        {
+            var cancelledRecord = new ExecutionTelemetryRecord(
+                Stage: ExecutionStage.Verifying,
+                AttemptNumber: attemptNumber,
+                StartedAtUtc: startedAtUtc,
+                DurationMs: stopwatch.ElapsedMilliseconds,
+                Succeeded: false,
+                StopReason: AgentStopReason.Cancelled,
+                Summary: CancelledByCallerSummary);
+            throw await PersistCancelledStageAsync(context, activity, cancelledRecord, cancellationToken);
+        }
 
         var passed = verification.Passed && verification.Evidence is { IsSufficientForAcceptance: true };
         activity?.SetTag(ExamenTelemetry.VerificationPassed, passed);
 
-        string summary;
-        if (passed)
-        {
-            var evidence = EnrichDiffSummary(verification.Evidence!, accumulatedModifiedFiles);
-            summary = evidence.DiffSummary;
-            if (_reviewAgent is not null)
-            {
-                context.BeginReview(evidence, actor: "orchestrator");
-            }
-            else
-            {
-                context.RecordVerificationSuccess(evidence, actor: "orchestrator");
-            }
-        }
-        else
-        {
-            summary = verification.Passed
-                ? "Verification reported success but returned incomplete acceptance evidence."
-                : verification.FailureReason ?? "Deterministic verification failed.";
-
-            context.RecordVerificationFailure(PrefixBudgetStop(context, summary), actor: "orchestrator");
-        }
+        var summary = passed
+            ? ApplyVerificationSuccess(context, verification.Evidence!, accumulatedModifiedFiles)
+            : ApplyVerificationFailure(context, verification);
 
         var telemetryRecord = new ExecutionTelemetryRecord(
             Stage: ExecutionStage.Verifying,
@@ -196,6 +218,48 @@ public sealed class WorkflowEngine
         RecordStageTelemetry(context, activity, telemetryRecord);
 
         await _store.SaveAsync(context, cancellationToken);
+    }
+
+    private async Task<VerificationResult?> VerifyOrNullWhenCancelledAsync(
+        WorkItemContext context,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _buildVerifier.VerifyAsync(context, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private string ApplyVerificationSuccess(
+        WorkItemContext context,
+        AcceptanceEvidence verifiedEvidence,
+        HashSet<string> accumulatedModifiedFiles)
+    {
+        var evidence = EnrichDiffSummary(verifiedEvidence, accumulatedModifiedFiles);
+        if (_reviewAgent is not null)
+        {
+            context.BeginReview(evidence, actor: "orchestrator");
+        }
+        else
+        {
+            context.RecordVerificationSuccess(evidence, actor: "orchestrator");
+        }
+
+        return evidence.DiffSummary;
+    }
+
+    private static string ApplyVerificationFailure(WorkItemContext context, VerificationResult verification)
+    {
+        var summary = verification.Passed
+            ? "Verification reported success but returned incomplete acceptance evidence."
+            : verification.FailureReason ?? "Deterministic verification failed.";
+
+        context.RecordVerificationFailure(PrefixBudgetStop(context, summary), actor: "orchestrator");
+        return summary;
     }
 
     private async Task ExecuteReviewingStepAsync(
@@ -234,11 +298,8 @@ public sealed class WorkflowEngine
             VerificationEvidence: context.Evidence,
             ModifiedFiles: orderedModified);
 
-        var reviewResult = await _reviewAgent.ReviewAsync(reviewRequest, cancellationToken);
+        var reviewResult = await ExecuteReviewAgentAsync(_reviewAgent, reviewRequest, cancellationToken);
         stopwatch.Stop();
-        cancellationToken.ThrowIfCancellationRequested();
-
-        activity?.SetTag(ExamenTelemetry.ReviewApproved, reviewResult.IsApproved);
 
         var reviewMetadata = _telemetryMetadata?.Review;
         var telemetryRecord = new ExecutionTelemetryRecord(
@@ -254,6 +315,13 @@ public sealed class WorkflowEngine
             TokenUsage: reviewResult.TokenUsage,
             EstimatedCostUsd: reviewMetadata?.PricingRate?.CalculateUsd(reviewResult.TokenUsage),
             Summary: SanitizeSummary(reviewResult.StopReason, reviewResult.Summary));
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            throw await PersistCancelledStageAsync(context, activity, telemetryRecord, cancellationToken);
+        }
+
+        activity?.SetTag(ExamenTelemetry.ReviewApproved, reviewResult.IsApproved);
         RecordStageTelemetry(context, activity, telemetryRecord);
 
         if (reviewResult.StopReason == AgentStopReason.ConfigurationError)
@@ -278,6 +346,69 @@ public sealed class WorkflowEngine
         }
 
         await _store.SaveAsync(context, cancellationToken);
+    }
+
+    private static async Task<ReviewResult> ExecuteReviewAgentAsync(
+        IReviewAgent reviewAgent,
+        ReviewRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reviewAgent.ReviewAsync(request, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new ReviewResult(
+                Succeeded: false,
+                Summary: CancelledByCallerSummary,
+                Findings: [],
+                StopReason: AgentStopReason.Cancelled);
+        }
+    }
+
+    // ADR-018: caller cancellation is not a verdict on the work item. The spent telemetry is recorded and persisted
+    // (with CancellationToken.None, because the caller's token is already cancelled), the FSM is left exactly where
+    // it was, and the run still ends with OperationCanceledException.
+    private async Task<OperationCanceledException> PersistCancelledStageAsync(
+        WorkItemContext context,
+        Activity? activity,
+        ExecutionTelemetryRecord record,
+        CancellationToken cancellationToken)
+    {
+        var cancelledRecord = record with
+        {
+            Succeeded = false,
+            StopReason = AgentStopReason.Cancelled
+        };
+
+        RecordStageTelemetry(context, activity, cancelledRecord);
+        await _store.SaveAsync(context, CancellationToken.None);
+        return new OperationCanceledException(
+            $"Run of work item '{context.Id}' was cancelled during {record.Stage}; spent telemetry was persisted.",
+            cancellationToken);
+    }
+
+    // ADR-018: files edited before a cancellation or process restart are still in the workspace, so a resumed run
+    // must keep reviewing and reporting them.
+    private static HashSet<string> SeedModifiedFilesFromHistory(WorkItemContext context)
+    {
+        var seeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var record in context.ExecutionHistory.Where(static entry => entry.Stage == ExecutionStage.Implementing))
+        {
+            RecordModifiedFiles(record.ModifiedFiles, seeded);
+        }
+
+        return seeded;
+    }
+
+    private static string[]? NormalizeModifiedFiles(IReadOnlyList<string>? modifiedFiles)
+    {
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        RecordModifiedFiles(modifiedFiles, normalized);
+        return normalized.Count == 0
+            ? null
+            : [.. normalized.OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)];
     }
 
     // ADR-017: a broken provider environment is not a defect of the work item. The telemetry is persisted, but the

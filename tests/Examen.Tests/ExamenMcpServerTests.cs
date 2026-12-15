@@ -51,7 +51,7 @@ public sealed class ExamenMcpServerTests : IDisposable
     }
 
     [Fact]
-    public async Task McpProtocol_ExposesAll10Tools_2Prompts_2Resources_AndEnforcesHitlOverJsonRpc()
+    public async Task McpProtocol_ExposesAll13Tools_2Prompts_2Resources_AndEnforcesHitlOverJsonRpc()
     {
         InitializeCleanDotNetGitRepo(_repoRoot, withLargeOutputApp: false);
 
@@ -91,7 +91,10 @@ public sealed class ExamenMcpServerTests : IDisposable
                 "examen_accept",
                 "examen_request_changes",
                 "examen_resume",
-                "examen_reject"
+                "examen_reject",
+                "examen_run_start",
+                "examen_run_status",
+                "examen_run_cancel"
             ];
 
             Assert.Equal(expectedTools.Length, toolByName.Count);
@@ -107,6 +110,23 @@ public sealed class ExamenMcpServerTests : IDisposable
             Assert.True(toolByName["examen_resume"].ProtocolTool.Annotations?.DestructiveHint);
             Assert.True(toolByName["examen_status"].ProtocolTool.Annotations?.ReadOnlyHint);
             Assert.True(toolByName["examen_diff"].ProtocolTool.Annotations?.ReadOnlyHint);
+
+            // ADR-018: annotations of the long-running run tools.
+            var runStart = toolByName["examen_run_start"].ProtocolTool.Annotations;
+            Assert.False(runStart?.DestructiveHint);
+            Assert.False(runStart?.ReadOnlyHint);
+            Assert.True(runStart?.OpenWorldHint);
+            var runStatus = toolByName["examen_run_status"].ProtocolTool.Annotations;
+            Assert.False(runStatus?.DestructiveHint);
+            Assert.True(runStatus?.ReadOnlyHint);
+            Assert.True(runStatus?.IdempotentHint);
+            Assert.False(runStatus?.OpenWorldHint);
+            var runCancel = toolByName["examen_run_cancel"].ProtocolTool.Annotations;
+            Assert.False(runCancel?.DestructiveHint);
+            Assert.False(runCancel?.ReadOnlyHint);
+            Assert.True(runCancel?.IdempotentHint);
+            Assert.False(runCancel?.OpenWorldHint);
+            Assert.False(toolByName["examen_run"].ProtocolTool.InputSchema.ToString().Contains("progress\"", StringComparison.Ordinal));
 
             var prompts = await client.ListPromptsAsync();
             var promptNames = prompts.Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);

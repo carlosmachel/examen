@@ -6,4 +6,5 @@ public sealed record WorkspaceIsolationInfo(
     string BranchName,
     string BaseCommitSha,
     bool IsActive,
-    string? AcceptedCommitSha = null);
+    string? AcceptedCommitSha = null,
+    bool MergedIntoSource = false);

@@ -55,6 +55,11 @@ public static class ControlDataPlaneGuard
             LogsDirectory: Path.Combine(normalizedState, "logs"));
     }
 
+    // ADR-018: the identity of a state directory for single-flight run tracking (symlinks resolved), so two
+    // spellings of the same Control Plane can never host overlapping runs of one work item.
+    public static string ResolveCanonicalStateRoot(string stateDirPath) =>
+        ResolveCanonicalPath(NormalizeNonEmptyPath(stateDirPath, "--state-dir"));
+
     public static ControlDataPlanePaths ValidateAndResolve(string workspacePath, string stateDirPath)
     {
         var normalizedWorkspace = NormalizeNonEmptyPath(workspacePath, "--workspace");
