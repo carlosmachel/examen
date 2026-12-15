@@ -14,4 +14,5 @@ public sealed record WorkItemSnapshot(
     IReadOnlyList<StateTransition> TransitionHistory,
     IReadOnlyList<VerificationTarget>? VerificationTargets = null,
     WorkspaceIsolationInfo? WorkspaceIsolation = null,
-    IReadOnlyList<ExecutionTelemetryRecord>? ExecutionHistory = null);
+    IReadOnlyList<ExecutionTelemetryRecord>? ExecutionHistory = null,
+    long Version = 0);

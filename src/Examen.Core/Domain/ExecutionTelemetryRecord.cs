@@ -12,4 +12,5 @@ public sealed record ExecutionTelemetryRecord(
     int? IterationsUsed = null,
     AgentTokenUsage? TokenUsage = null,
     decimal? EstimatedCostUsd = null,
-    string? Summary = null);
+    string? Summary = null,
+    IReadOnlyList<string>? ModifiedFiles = null);

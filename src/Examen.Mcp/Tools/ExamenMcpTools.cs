@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using Examen.Core.Domain;
 using Examen.Core.Ports;
+using Examen.Mcp.Runs;
 using Examen.Orchestrator.Application;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace Examen.Mcp.Tools;
@@ -26,6 +28,7 @@ public sealed class ExamenMcpTools
     private readonly ExamenRunApplicationService _runService;
     private readonly ExamenSmokeTestService _smokeTestService;
     private readonly McpHumanDecisionGate _decisionGate;
+    private readonly McpBackgroundRunManager _runManager;
     private readonly McpServer? _server;
 
     // The SDK builds a tool instance per call from the request services, so 'server' is the request-scoped server:
@@ -37,6 +40,7 @@ public sealed class ExamenMcpTools
         ExamenSmokeTestService smokeTestService,
         ExamenMcpHitlOptions hitlOptions,
         IWorkspaceIsolationManager isolationManager,
+        McpBackgroundRunManager? runManager = null,
         McpServer? server = null)
     {
         _server = server;
@@ -45,6 +49,10 @@ public sealed class ExamenMcpTools
         _smokeTestService = smokeTestService ?? throw new ArgumentNullException(nameof(smokeTestService));
         ArgumentNullException.ThrowIfNull(hitlOptions);
         _decisionGate = new McpHumanDecisionGate(hitlOptions.Mode, _workItemService, isolationManager);
+
+        // Direct construction (outside the host) gets a private registry; inside the host the singleton is shared
+        // with examen_run_start so synchronous and background runs exclude each other.
+        _runManager = runManager ?? new McpBackgroundRunManager(_runService);
     }
 
     [McpServerTool(Name = "examen_init", Destructive = false, ReadOnly = false, OpenWorld = false)]
@@ -107,35 +115,55 @@ public sealed class ExamenMcpTools
     }
 
     [McpServerTool(Name = "examen_run", Destructive = false, ReadOnly = false, OpenWorld = true)]
-    [Description("Executes the bounded autonomous loop (Implementing -> Verifying -> Reviewing) inside an isolated Git worktree and returns structured status, evidence, and FinOps telemetry.")]
+    [Description("Executes the bounded autonomous loop (Implementing -> Verifying -> Reviewing) inside an isolated Git worktree and returns structured status, evidence, and FinOps telemetry. Reports notifications/progress when the client sends a progressToken. For runs longer than the client's tool-call timeout, use examen_run_start instead.")]
     public Task<string> RunAsync(
         [Description("Absolute path to the target Git repository (Data Plane).")] string workspacePath,
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to execute.")] string workItemId,
-        [Description("Optional execution controls (useStub, skipReview, noWorktree, allowProtectedPaths, protectPaths, maxIterations, timeoutSeconds, verifyTimeoutSeconds).")] ExamenRunToolOptions? options = null,
+        [Description(RunOptionsDescription)] ExamenRunToolOptions? options = null,
+        IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
         return McpHitlGuard.ExecuteSafelyAsync(async () =>
         {
-            var effective = options ?? new ExamenRunToolOptions();
-            var request = new RunWorkItemRequest
-            {
-                WorkspacePath = workspacePath,
-                StateDir = stateDir,
-                WorkItemId = workItemId,
-                UseStub = effective.UseStub,
-                SkipReview = effective.SkipReview,
-                NoWorktree = effective.NoWorktree,
-                AllowProtectedPaths = effective.AllowProtectedPaths,
-                ProtectPaths = effective.ProtectPaths,
-                MaxIterations = effective.MaxIterations,
-                AgentTimeoutSeconds = effective.TimeoutSeconds,
-                VerifyTimeoutSeconds = effective.VerifyTimeoutSeconds
-            };
+            var request = CreateRunRequest(workspacePath, stateDir, workItemId, options);
+            await using var slot = _runManager.EnterSynchronousRun(stateDir, workItemId);
 
-            var item = await _runService.RunAsync(request, progressRunner: null, cancellationToken).ConfigureAwait(false);
+            var reporter = new McpProgressReporter(progress);
+            reporter.Report($"examen_run started for work item '{workItemId}'.");
+            var item = await _runService
+                .RunAsync(request, execute => execute(reporter), cancellationToken)
+                .ConfigureAwait(false);
+            reporter.Report($"examen_run finished for work item '{item.Id}' in state '{item.State}'.");
+
             return ExamenMcpJson.Serialize(ExamenMcpJson.CreateStatusPayload(item));
         });
+    }
+
+    internal const string RunOptionsDescription =
+        "Optional execution controls (useStub, skipReview, noWorktree, allowProtectedPaths, protectPaths, maxIterations, timeoutSeconds, verifyTimeoutSeconds).";
+
+    internal static RunWorkItemRequest CreateRunRequest(
+        string workspacePath,
+        string stateDir,
+        string workItemId,
+        ExamenRunToolOptions? options)
+    {
+        var effective = options ?? new ExamenRunToolOptions();
+        return new RunWorkItemRequest
+        {
+            WorkspacePath = workspacePath,
+            StateDir = stateDir,
+            WorkItemId = workItemId,
+            UseStub = effective.UseStub,
+            SkipReview = effective.SkipReview,
+            NoWorktree = effective.NoWorktree,
+            AllowProtectedPaths = effective.AllowProtectedPaths,
+            ProtectPaths = effective.ProtectPaths,
+            MaxIterations = effective.MaxIterations,
+            AgentTimeoutSeconds = effective.TimeoutSeconds,
+            VerifyTimeoutSeconds = effective.VerifyTimeoutSeconds
+        };
     }
 
     [McpServerTool(Name = "examen_status", Destructive = false, ReadOnly = true, Idempotent = true, OpenWorld = false)]

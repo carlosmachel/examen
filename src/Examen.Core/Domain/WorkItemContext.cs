@@ -8,9 +8,11 @@ public sealed class WorkItemContext
     private readonly List<VerificationTarget> _verificationTargets;
     private readonly List<ExecutionTelemetryRecord> _executionHistory;
 
-    private WorkItemContext(WorkItemSnapshot snapshot)
+    private WorkItemContext(WorkItemSnapshot snapshot, bool isLoadedFromSnapshot)
     {
         Id = snapshot.Id;
+        Version = isLoadedFromSnapshot ? snapshot.Version : 0;
+        IsLoadedFromSnapshot = isLoadedFromSnapshot;
         Title = snapshot.Title;
         State = snapshot.State;
         FailedAttemptCount = snapshot.FailedAttemptCount;
@@ -28,6 +30,10 @@ public sealed class WorkItemContext
 
     public string Id { get; }
     public string Title { get; }
+
+    // ADR-018: the persisted version this instance was read from (or last written as); 0 for a never-saved item.
+    public long Version { get; private set; }
+    public bool IsLoadedFromSnapshot { get; }
     public WorkItemState State { get; private set; }
     public int FailedAttemptCount { get; private set; }
     public int MaxAttempts { get; }
@@ -90,7 +96,7 @@ public sealed class WorkItemContext
             TransitionHistory: [],
             VerificationTargets: verificationTargets is null ? null : [.. verificationTargets]);
 
-        return new WorkItemContext(initialSnapshot);
+        return new WorkItemContext(initialSnapshot, isLoadedFromSnapshot: false);
     }
 
     public void ConfigureVerificationTargets(IEnumerable<VerificationTarget> targets)
@@ -131,7 +137,24 @@ public sealed class WorkItemContext
             throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot FailedAttemptCount must not be negative.");
         }
 
-        return new WorkItemContext(snapshot);
+        if (snapshot.Version < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot Version must not be negative.");
+        }
+
+        return new WorkItemContext(snapshot, isLoadedFromSnapshot: true);
+    }
+
+    public void MarkPersistedVersion(long version)
+    {
+        if (version < 1 || version <= Version)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(version),
+                $"Persisted version must be at least 1 and greater than the current version {Version} (got {version}).");
+        }
+
+        Version = version;
     }
 
     public WorkItemSnapshot ToSnapshot() => new(
@@ -148,7 +171,8 @@ public sealed class WorkItemContext
         [.. _transitionHistory],
         _verificationTargets.Count > 0 ? [.. _verificationTargets] : null,
         WorkspaceIsolation,
-        _executionHistory.Count > 0 ? [.. _executionHistory] : null);
+        _executionHistory.Count > 0 ? [.. _executionHistory] : null,
+        Version);
 
     public void RecordExecutionTelemetry(ExecutionTelemetryRecord record)
     {
@@ -199,6 +223,25 @@ public sealed class WorkItemContext
             IsActive = false,
             AcceptedCommitSha = normalizedSha
         };
+    }
+
+    public void MarkWorkspaceIsolationMerged()
+    {
+        if (WorkspaceIsolation is not { IsActive: false })
+        {
+            throw new InvalidOperationException(
+                "Cannot mark workspace isolation as merged before it has been finalized.");
+        }
+
+        WorkspaceIsolation = WorkspaceIsolation with { MergedIntoSource = true };
+    }
+
+    // ADR-018: AcceptAsync validates the FSM precondition before any Git side effect, so an invalid accept
+    // never commits, removes a worktree or merges a branch.
+    public void EnsureCanAccept()
+    {
+        EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);
+        EnsureSufficientAcceptanceEvidence();
     }
 
     public void ClearWorkspaceIsolation()
@@ -411,15 +454,7 @@ public sealed class WorkItemContext
         string actor = "human",
         DateTimeOffset? occurredAtUtc = null)
     {
-        EnsureState(WorkItemState.AwaitingAcceptance, WorkItemState.Accepted);
-
-        if (Evidence is null || !Evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(Evidence))
-        {
-            throw new InvalidStateTransitionException(
-                State,
-                "Cannot accept work item without sufficient acceptance evidence.",
-                WorkItemState.Accepted);
-        }
+        EnsureCanAccept();
 
         TransitionTo(
             WorkItemState.Accepted,
@@ -466,6 +501,17 @@ public sealed class WorkItemContext
 
         LastFailureReason = reason.Trim();
         TransitionTo(WorkItemState.Rejected, reason.Trim(), actor, occurredAtUtc);
+    }
+
+    private void EnsureSufficientAcceptanceEvidence()
+    {
+        if (Evidence is null || !Evidence.IsSufficientForAcceptance || !HasRequiredTargetEvidence(Evidence))
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                "Cannot accept work item without sufficient acceptance evidence.",
+                WorkItemState.Accepted);
+        }
     }
 
     private void EnsureCompleteEvidence(

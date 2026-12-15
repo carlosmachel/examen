@@ -18,15 +18,18 @@ public sealed class ExamenRunApplicationService
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly Func<LlmProviderOptions, IChatClient> _chatClientFactory;
     private readonly IWorkspaceIsolationManager _isolationManager;
+    private readonly Func<string, IWorkItemExclusiveLock> _lockFactory;
 
     public ExamenRunApplicationService(
         Func<string, string?>? getEnvironmentVariable = null,
         Func<LlmProviderOptions, IChatClient>? chatClientFactory = null,
-        IWorkspaceIsolationManager? isolationManager = null)
+        IWorkspaceIsolationManager? isolationManager = null,
+        Func<string, IWorkItemExclusiveLock>? lockFactory = null)
     {
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         _chatClientFactory = chatClientFactory ?? LlmChatClientRegistry.CreateDefault().Create;
         _isolationManager = isolationManager ?? new GitWorktreeManager();
+        _lockFactory = lockFactory ?? (static workItemsDirectory => new FileWorkItemExclusiveLock(workItemsDirectory));
     }
 
     public async Task<WorkItemContext> RunAsync(
@@ -34,13 +37,16 @@ public sealed class ExamenRunApplicationService
         Func<Func<IProgress<string>?, Task<WorkItemContext>>, Task<WorkItemContext>>? progressRunner = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ValidateOptionalPositiveInt(request.MaxIterations, nameof(request.MaxIterations));
-        ValidateOptionalPositiveInt(request.AgentTimeoutSeconds, nameof(request.AgentTimeoutSeconds));
-        ValidateOptionalPositiveInt(request.VerifyTimeoutSeconds, nameof(request.VerifyTimeoutSeconds));
+        ValidateRequest(request);
 
         var planes = ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(request.WorkspacePath, request.StateDir);
         var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
+        await ExamenWorkItemApplicationService
+            .EnsureExistsAsync(store, request.WorkItemId, cancellationToken)
+            .ConfigureAwait(false);
+
+        // ADR-018: held across worktree preparation and the whole autonomous loop, released when the run ends.
+        await using var exclusiveLock = _lockFactory(planes.WorkItemsDirectory).Acquire(request.WorkItemId);
         var workItem = await ExamenWorkItemApplicationService
             .LoadRequiredAsync(store, request.WorkItemId, cancellationToken)
             .ConfigureAwait(false);
@@ -87,6 +93,29 @@ public sealed class ExamenRunApplicationService
             },
             progressRunner,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // ADR-018: everything RunAsync would reject before its first side effect, so a background run is only spawned
+    // for a request that can actually start. Returns the current persisted work item.
+    public static async Task<WorkItemContext> PreflightAsync(
+        RunWorkItemRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateRequest(request);
+
+        var planes = ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(request.WorkspacePath, request.StateDir);
+        var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
+        return await ExamenWorkItemApplicationService
+            .LoadRequiredAsync(store, request.WorkItemId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static void ValidateRequest(RunWorkItemRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateOptionalPositiveInt(request.MaxIterations, nameof(request.MaxIterations));
+        ValidateOptionalPositiveInt(request.AgentTimeoutSeconds, nameof(request.AgentTimeoutSeconds));
+        ValidateOptionalPositiveInt(request.VerifyTimeoutSeconds, nameof(request.VerifyTimeoutSeconds));
     }
 
     private async Task<(string ExecutionWorkspaceRoot, IBuildVerifier Verifier)> PrepareExecutionEnvironmentAsync(

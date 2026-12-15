@@ -144,6 +144,11 @@ public sealed class GitWorktreeManager : IWorkspaceIsolationManager
                 $"Source repository directory does not exist: '{isolation.SourceRepositoryRoot}'.");
         }
 
+        if (await IsAlreadyMergedAsync(isolation, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var mergeResult = await _git.RunAsync(
             isolation.SourceRepositoryRoot,
             ["merge", "--no-edit", isolation.BranchName],
@@ -152,6 +157,29 @@ public sealed class GitWorktreeManager : IWorkspaceIsolationManager
         EnsureGitSucceeded(
             mergeResult,
             $"Failed to merge branch '{isolation.BranchName}' into '{isolation.SourceRepositoryRoot}'.");
+    }
+
+    // ADR-018: a retried accept (crash after merge, before the terminal save) must be a no-op, never a second merge.
+    // Exit code 0 means ancestor, 1 means not an ancestor; anything else is a real Git error.
+    private async Task<bool> IsAlreadyMergedAsync(WorkspaceIsolationInfo isolation, CancellationToken cancellationToken)
+    {
+        var mergedRef = string.IsNullOrWhiteSpace(isolation.AcceptedCommitSha)
+            ? isolation.BranchName
+            : isolation.AcceptedCommitSha.Trim();
+
+        var ancestry = await _git.RunAsync(
+            isolation.SourceRepositoryRoot,
+            ["merge-base", "--is-ancestor", mergedRef, "HEAD"],
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (ancestry.TimedOut || ancestry.ExitCode is not (0 or 1))
+        {
+            EnsureGitSucceeded(
+                ancestry,
+                $"Failed to check whether '{mergedRef}' is already merged into '{isolation.SourceRepositoryRoot}'.");
+        }
+
+        return ancestry.ExitCode == 0;
     }
 
     public async Task RollbackRejectedAsync(
