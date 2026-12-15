@@ -171,15 +171,23 @@ public sealed class McpLongRunningExecutionTests : IDisposable
     [Fact]
     public async Task SynchronousRun_EmitsProgressNotifications_WhenClientSendsProgressToken()
     {
+        const string StartedMessage = "examen_run started for work item 'WI-PROG'";
         await SeedImplementingAsync("WI-PROG");
-        await using var session = await RunToolsSession.StartAsync(static _ => new ThrowingChatClient(new InvalidOperationException("model offline")));
+        var script = new GatedChatScript();
+        await using var session = await RunToolsSession.StartAsync(script.CreateClient);
         var progress = new CollectingProgress();
 
-        var result = await session.Client.CallToolAsync("examen_run", RunArgs("WI-PROG"), progress);
-        await progress.FirstReport.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        // The gated agent keeps the tools/call open, so the notification is delivered while the client still listens
+        // on its progressToken (the client drops progress that arrives after the response).
+        var callTask = session.Client.CallToolAsync("examen_run", RunArgs("WI-PROG"), progress).AsTask();
+        await progress.WaitForMessageAsync(StartedMessage).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(callTask.IsCompleted);
+
+        script.Release();
+        var result = await callTask;
 
         Assert.NotEqual(true, result.IsError);
-        Assert.Contains(progress.Messages, static message => message.Contains("examen_run started for work item 'WI-PROG'", StringComparison.Ordinal));
+        Assert.Contains(progress.Messages, static message => message.Contains(StartedMessage, StringComparison.Ordinal));
         Assert.Equal("EscalatedToHuman", ParseText(result).GetProperty("state").GetString());
     }
 
@@ -594,19 +602,57 @@ public sealed class McpLongRunningExecutionTests : IDisposable
 
     private sealed class CollectingProgress : IProgress<ProgressNotificationValue>
     {
-        private readonly ConcurrentQueue<ProgressNotificationValue> _values = new();
+        private readonly Lock _gate = new();
+        private readonly List<ProgressNotificationValue> _values = [];
+        private readonly List<(string Fragment, TaskCompletionSource Signal)> _waiters = [];
 
-        public TaskCompletionSource FirstReport { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlyList<ProgressNotificationValue> Values
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _values];
+                }
+            }
+        }
 
-        public IReadOnlyList<ProgressNotificationValue> Values => [.. _values];
+        public IEnumerable<string> Messages => Values.Select(static value => value.Message ?? string.Empty);
 
-        public IEnumerable<string> Messages => _values.Select(static value => value.Message ?? string.Empty);
+        // Completes once a report whose message contains the fragment has arrived (including one received earlier).
+        public Task WaitForMessageAsync(string fragment)
+        {
+            lock (_gate)
+            {
+                if (_values.Any(value => Matches(value, fragment)))
+                {
+                    return Task.CompletedTask;
+                }
+
+                var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((fragment, signal));
+                return signal.Task;
+            }
+        }
 
         public void Report(ProgressNotificationValue value)
         {
-            _values.Enqueue(value);
-            FirstReport.TrySetResult();
+            TaskCompletionSource[] satisfied;
+            lock (_gate)
+            {
+                _values.Add(value);
+                satisfied = [.. _waiters.Where(waiter => Matches(value, waiter.Fragment)).Select(static waiter => waiter.Signal)];
+                _waiters.RemoveAll(waiter => satisfied.Contains(waiter.Signal));
+            }
+
+            foreach (var signal in satisfied)
+            {
+                signal.TrySetResult();
+            }
         }
+
+        private static bool Matches(ProgressNotificationValue value, string fragment) =>
+            value.Message?.Contains(fragment, StringComparison.Ordinal) == true;
     }
 
     private sealed class CollectingStringProgress : IProgress<string>
