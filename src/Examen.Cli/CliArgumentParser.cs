@@ -109,7 +109,10 @@ public static class CliArgumentParser
         "merge",
         "return-to-spec",
         "force",
-        "help"
+        "help",
+        "json",
+        "with-mcp",
+        "version"
     };
 
     public static ParsedCommand Parse(string[] args)
@@ -122,6 +125,11 @@ public static class CliArgumentParser
         }
 
         var first = args[0].Trim();
+        if (IsVersionCommand(first))
+        {
+            return CreateVersionCommand();
+        }
+
         if (first.StartsWith('-'))
         {
             throw new CliUsageException($"Expected a subcommand first, got '{first}'. Run with '--help' for usage.");
@@ -142,9 +150,17 @@ public static class CliArgumentParser
 
     private static bool IsHelpCommand(string token) => token is "-h" or "--help" or "help";
 
+    private static bool IsVersionCommand(string token) => token is "-v" or "--version";
+
     private static ParsedCommand CreateHelpCommand() =>
         new(
             "help",
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+    private static ParsedCommand CreateVersionCommand() =>
+        new(
+            "version",
             new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase),
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 

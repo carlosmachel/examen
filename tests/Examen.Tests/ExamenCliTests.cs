@@ -76,6 +76,31 @@ public sealed class ExamenCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Cli_RejectsStateDirUnderIntermediateWorkspaceSymlink()
+    {
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "nested"));
+        var alias = Path.Combine(_tempRoot, "alias");
+        try
+        {
+            Directory.CreateSymbolicLink(alias, _workspaceRoot);
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var statePath = Path.Combine(alias, "nested");
+
+        var (code, _, error) = await InvokeAsync(
+            TestCliApp.Create(),
+            "init", "--workspace", _workspaceRoot, "--state-dir", statePath,
+            "--id", "WI-BYPASS", "--title", "Symlink overlap", "--spec", "docs/spec.md", "--adr", "docs/adr.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, code);
+        Assert.Contains("must not be inside Data Plane", error);
+        Assert.False(Directory.Exists(Path.Combine(statePath, "work-items")));
+    }
+
+    [Fact]
     public void ControlDataPlaneGuard_AllowsSiblingPrefixDirectories()
     {
         var siblingState = Path.Combine(_tempRoot, "repo-target-state");

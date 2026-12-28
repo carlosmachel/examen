@@ -89,6 +89,15 @@ nav .wrap{display:flex;align-items:center;height:68px;gap:34px}
   pointer-events:none;z-index:-1;animation:ambientPulse 7s ease-in-out infinite;
 }
 @keyframes ambientPulse{0%,100%{opacity:.75;transform:translateX(-50%) scale(1)}50%{opacity:1;transform:translateX(-50%) scale(1.06)}}
+@keyframes heroEntrance{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.js .hero .eyebrow,.js .hero h1,.js .hero .lead,.js .hero .ctas,.js .hero .trust,.js .hero .term{
+  animation:heroEntrance .58s cubic-bezier(.22,1,.36,1) both;
+}
+.js .hero h1{animation-delay:90ms}
+.js .hero .lead{animation-delay:210ms}
+.js .hero .ctas{animation-delay:330ms}
+.js .hero .trust{animation-delay:410ms}
+.js .hero .term{animation-delay:520ms}
 .hero .wrap{display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center}
 .hero h1{font-size:clamp(42px,6vw,76px);margin-top:18px}
 .hero h1 em{font-style:normal;color:var(--g)}
@@ -131,6 +140,10 @@ nav .wrap{display:flex;align-items:center;height:68px;gap:34px}
   border-radius:22px;overflow:hidden;
   box-shadow:0 30px 90px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);
 }
+.factory-stage.is-simulation-paused,
+.factory-stage.is-simulation-paused *,
+.factory-stage.is-simulation-paused *::before,
+.factory-stage.is-simulation-paused *::after{animation-play-state:paused!important}
 .factory-bar{
   display:flex;flex-wrap:wrap;align-items:center;gap:14px;
   padding:18px 22px;border-bottom:1px solid var(--line);
@@ -448,6 +461,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
 
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
+  .js .hero .eyebrow,.js .hero h1,.js .hero .lead,.js .hero .ctas,.js .hero .trust,.js .hero .term{animation:none}
   .ticker-track,.hero::before,.close::before,.close-pointer,.chk,.rail-flow,.rail-retry-flow,.gear-spin,.scan-beam,#wi-halo,.term-cursor,.fm-rail::after,.fm-token .fm-halo,.fm-gear{animation:none !important}
   .fm-token{transition:none}
   .js [data-reveal]{opacity:1;transform:none;transition:none}
@@ -477,10 +491,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
    <h1>Your coding agent says it's done. <em>Examen checks.</em></h1>
    <p class="lead">A deterministic shell for AI coding agents. A state machine, two approval checkpoints, and real build and test gates, so the agent only ships what passes.</p>
    <div class="ctas">
-    <a class="btn primary" href="https://github.com/carlosmachel/examen" target="_blank" rel="noopener">View on GitHub</a>
-    <a class="btn ghost" href="#quickstart">Try it offline</a>
+    <a class="btn primary" href="#quickstart">Get started</a>
+    <a class="btn ghost" href="https://github.com/carlosmachel/examen" target="_blank" rel="noopener">GitHub</a>
    </div>
-   <div class="trust"><span>438 offline tests</span><span>0 build warnings</span><span>15 ADRs</span><span>Apache-2.0</span></div>
+   <div class="trust"><span>650 offline tests</span><span>0 build warnings</span><span>18 ADRs</span><span>Apache-2.0</span></div>
   </div>
   <div class="term term-anim" aria-label="Examen work item lifecycle in the terminal">
    <div class="bar">
@@ -511,8 +525,9 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
   <div class="eyebrow" data-reveal>Live simulation · Deterministic state machine</div>
   <h2 data-reveal style="--d:70ms">Watch the factory run.</h2>
   <p class="lead" data-reveal style="--d:130ms">A work item moves through every gate in order. Switch scenarios to see how Examen catches stubs and escalates stuck loops.</p>
+  <p>Illustrative historical scenarios: displayed test totals and other metrics belong to sample runs, not the current suite.</p>
 
-  <div class="factory-stage" data-reveal style="--d:180ms">
+  <div class="factory-stage is-simulation-paused" data-reveal style="--d:180ms">
    <div class="factory-bar">
     <div class="factory-tabs" role="tablist" aria-label="Factory simulation scenarios">
      <button class="ftab active" type="button" role="tab" aria-selected="true" data-scenario="stub">Stub caught → Retry</button>
@@ -745,7 +760,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
   <p class="lead" data-reveal style="--d:120ms">Every work item walks the same state machine. Transitions are validated in code, not suggested in a prompt.</p>
   <div class="steps">
    <div class="step" data-reveal style="--d:100ms"><h3>Grill the idea</h3><p>A read-only agent interviews you and drafts a grounded Spec and ADR before any code is written.</p></div>
-   <div class="step" data-reveal style="--d:170ms"><h3>Approve the spec</h3><p>Nothing is implemented until a human approves. Revise with <code>revise-spec</code> or reject outright.</p><span class="chk">Checkpoint 1</span></div>
+   <div class="step" data-reveal style="--d:170ms"><h3>Approve the spec</h3><p>The FSM waits for <code>approve-spec</code> before implementation. The Skill instructs the agent to seek human approval; it does not technically enforce it. Revise with <code>revise-spec</code> or reject outright.</p><span class="chk">Checkpoint 1</span></div>
    <div class="step" data-reveal style="--d:240ms"><h3>Implement, verify, review</h3><p>In an isolated git worktree: real build and tests, then an adversarial review. Three failed attempts escalate to a human.</p></div>
    <div class="step" data-reveal style="--d:310ms"><h3>Accept or send back</h3><p>Read the diff and the cost ledger, then <code>accept --merge</code>, <code>request-changes</code> or <code>reject</code> with zero residue.</p><span class="chk">Checkpoint 2</span></div>
   </div>
@@ -776,7 +791,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
    </div>
    <div class="feat" data-reveal style="--d:320ms">
     <svg viewBox="0 0 24 24" fill="none" stroke="#CAFF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H6a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2"/></svg>
-    <h3>MCP server</h3><p>Drive the whole lifecycle from Claude Code, VS Code or any MCP client. Human decisions need a form confirmation and fail closed.</p><span class="adr">ADR-012 · ADR-013</span>
+    <h3>Unified binary &amp; MCP server</h3><p>One <code>examen</code> binary: use CLI + Skill from shell agents (<code>agy</code>, Claude Code, OpenCode, GitHub Copilot CLI) or launch <code>examen mcp</code> over stdio for form-elicitation IDEs.</p><span class="adr">ADR-012 · ADR-013 · ADR-019</span>
    </div>
    <div class="feat" data-reveal style="--d:380ms">
     <svg viewBox="0 0 24 24" fill="none" stroke="#CAFF00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M6 16v-4M11 16V8M16 16v-6M21 16V5"/></svg>
@@ -816,34 +831,60 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
 </section>
 
 <section id="quickstart">
- <div class="wrap qs">
-  <div data-reveal>
-   <div class="eyebrow">Quickstart</div>
-   <h2>Try it offline. No API key.</h2>
-   <ul>
-    <li><b>Needs:</b> .NET 10 SDK and Git</li>
-    <li><b>Try it:</b> every command takes <code>--stub</code> for a fully offline dry run</li>
-    <li><b>Then:</b> point each role (grill, coding, review) at a real model</li>
-   </ul>
-   <div class="ctas"><a class="btn primary" href="https://github.com/carlosmachel/examen#quickstart-net-10" target="_blank" rel="noopener">Full quickstart</a></div>
-  </div>
-  <div class="term" data-reveal style="--d:140ms">
-   <div class="bar">
-    <i></i><i></i><i></i>
-    <span class="term-title">offline --stub dry run</span>
-    <button class="term-btn" type="button" id="qs-copy" aria-label="Copy quickstart commands">Copy</button>
+ <div class="wrap">
+  <div class="qs">
+   <div data-reveal>
+    <div class="eyebrow">Quickstart · Zero clone</div>
+    <h2>Install once. Run anywhere.</h2>
+    <ul>
+     <li><b>Needs:</b> Git only — no repo clone or .NET SDK required</li>
+     <li><b>Setup:</b> <code>examen setup</code> defaults to all profiles (<code>agy</code>, <code>claude</code>, <code>opencode</code>, <code>github-copilot</code>); repeat <code>--agent &lt;id&gt;</code> to select several</li>
+     <li><b>Dry run:</b> <code>grill</code>, <code>revise-spec</code>, and <code>run</code> support <code>--stub</code> for offline testing with zero API keys</li>
+    </ul>
+    <div class="ctas"><a class="btn primary" href="https://github.com/carlosmachel/examen#quickstart-zero-clone-recommended" target="_blank" rel="noopener">Full quickstart</a></div>
    </div>
-<pre><span class="p">$</span> git clone https://github.com/carlosmachel/examen
-<span class="p">$</span> cd examen
-<span class="p">$</span> dotnet build Examen.slnx
-<span class="p">$</span> dotnet test Examen.slnx --no-build
-<span class="c">  438/438 passing, offline</span>
+   <div class="term" data-reveal style="--d:140ms">
+    <div class="bar">
+     <i></i><i></i><i></i>
+     <span class="term-title">3-step zero-clone quickstart</span>
+     <button class="term-btn" type="button" id="qs-copy" aria-label="Copy quickstart commands">Copy</button>
+    </div>
+<pre><span class="c"># 1. Install single SHA-256 verified binary (no root)</span>
+<span class="c"># macOS / Linux:</span>
+<span class="p">$</span> curl -fsSL https://raw.githubusercontent.com/carlosmachel/examen/main/scripts/install.sh | bash
 
-<span class="p">$</span> dotnet run --project src/Examen.Cli -- grill \
-    --workspace "$WORKSPACE" --state-dir "$STATE_DIR" \
-    --id WI-001 --title "Add feature" \
-    --idea "Implement a new CLI option" <span class="s">--stub</span></pre>
+<span class="c"># Windows (PowerShell):</span>
+<span class="p">$</span> irm https://raw.githubusercontent.com/carlosmachel/examen/main/scripts/install.ps1 | iex
+
+<span class="c"># 2. Onboard any new or existing project</span>
+<span class="p">$</span> cd my-project
+<span class="p">$</span> examen setup
+
+<span class="c"># 3. Drive Examen from agy / Claude Code / OpenCode / Copilot CLI, or directly:</span>
+<span class="p">$</span> examen grill --id WI-001 --title "Add feature" --idea "Implement a CLI flag" <span class="s">--stub</span></pre>
+   </div>
   </div>
+  <div class="cmp" style="margin-top:48px">
+   <div class="x" data-reveal style="--d:100ms">
+    <h3>CLI + Skill (<code>examen setup</code>)</h3>
+    <ul>
+     <li><small>Best for</small>Shell coding agents (<code>agy</code>, Claude Code CLI, OpenCode, GitHub Copilot CLI)</li>
+     <li><small>Execution</small>Native background <code>examen run</code> with zero polling prompts</li>
+     <li><small>HITL instructions</small>Seek explicit human confirmation before <code>approve-spec</code>, <code>accept</code>, <code>request-changes</code>, <code>resume</code>, and <code>reject</code>; a behavioral convention, not a technical authorization check</li>
+     <li><small>Portable state</small>Auto-resolves <code>.git</code> root and <code>~/.examen/states/&lt;repo&gt;-&lt;hash&gt;</code></li>
+    </ul>
+   </div>
+   <div class="a" data-reveal style="--d:180ms">
+    <h3>MCP Server (<code>examen mcp</code>)</h3>
+    <ul>
+     <li><small>Best for</small>Shell-less clients &amp; form-elicitation IDEs (VS Code, Claude Desktop, Cursor)</li>
+     <li><small>Execution</small>Background run tools (<code>examen_run_start</code>/<code>status</code>/<code>cancel</code>)</li>
+     <li><small>HITL gates</small>Fail-closed MCP form elicitation + TOCTOU revalidation</li>
+     <li><small>Config</small><code>examen setup --with-mcp</code> merges wrapped configs without removing other servers; conflicts require review or <code>--force</code> to replace only the Examen entry. Invalid or unwrapped configs require manual correction.</li>
+    </ul>
+   </div>
+  </div>
+  <p class="lead">CLI + Skill relies on the agent following instructions: an agent with sufficient CLI and state access can bypass human confirmation. The CLI <code>actor</code> value is a caller-supplied audit label, not proof of human identity or approval. MCP form elicitation relies on a trusted client host and does not prevent bypass through independently accessible CLI or state; <code>confirmation-flag</code> mode has weaker guarantees. A Git worktree separates working changes; it is not an operating-system sandbox.</p>
  </div>
 </section>
 
@@ -852,10 +893,12 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
   <div class="eyebrow" data-reveal>FAQ</div>
   <h2 data-reveal style="--d:60ms">Questions people ask.</h2>
   <div class="faq" data-reveal style="--d:120ms">
-   <details><summary>Does it only work with .NET projects?</summary><p>Today, yes. The verification contract is stack-agnostic by design, but the .NET adapter is the only one implemented. Examen itself is written in C# / .NET 10.</p></details>
+   <details><summary>Do I need to install the .NET SDK or clone Examen?</summary><p>No. Install the single self-contained <code>examen</code> binary via <code>scripts/install.sh</code> (macOS/Linux) or <code>scripts/install.ps1</code> (Windows), both SHA-256 verified, then run <code>examen setup</code> inside any project folder. The checksum manifest is fetched from the same release; it verifies the archive against that manifest but does not independently establish release provenance.</p></details>
+   <details><summary>Does it only work with .NET projects?</summary><p>Today, deterministic verification uses the built-in <code>dotnet</code> adapter. <code>examen setup</code> detects <code>dotnet</code>, <code>python</code>, <code>go</code>, <code>rust</code>, and <code>node</code> projects and documents honestly when <code>dotnet</code> is the active <code>IVerificationAdapter</code>.</p></details>
    <details><summary>Which models can I use?</summary><p>Azure OpenAI and Azure AI Foundry, OpenAI, and OpenAI-compatible endpoints such as Ollama or LM Studio. You can route a different model to each role: grill, coding and review.</p></details>
-   <details><summary>Do I need an API key to try it?</summary><p>No. Every command accepts <code>--stub</code>, which runs the full lifecycle offline with deterministic fake agents.</p></details>
-   <details><summary>Can I use it from Claude Code or VS Code?</summary><p>Yes. <code>Examen.Mcp</code> is an MCP server over stdio with 10 tools. Human decisions are confirmed through MCP form elicitation and fail closed on clients that don't support it.</p></details>
+   <details><summary>Do I need an API key to try it?</summary><p>No. <code>grill</code>, <code>revise-spec</code>, and <code>run</code> accept <code>--stub</code> to run offline with deterministic fake agents, and <code>examen setup</code> reports LLM preflight status without exposing secrets.</p></details>
+   <details><summary>How do I select setup targets?</summary><p><code>examen setup</code> defaults to all built-in profiles: <code>agy</code>, <code>claude</code> (Claude Code), <code>opencode</code>, and <code>github-copilot</code> (GitHub Copilot CLI). Repeat <code>--agent</code> to select several; <code>--agent all</code> must be used alone.</p></details>
+   <details><summary>Should I use CLI + Skill or <code>examen mcp</code>?</summary><p>Use CLI + Skill (<code>examen setup</code>) for shell-capable coding agents like <code>agy</code>, Claude Code CLI, OpenCode, and GitHub Copilot CLI. Use <code>examen mcp</code> (via <code>examen setup --with-mcp</code>) for shell-less clients and IDEs that render native MCP form elicitation (VS Code Copilot Agent, Claude Desktop, Cursor).</p></details>
    <details><summary>Why the name?</summary><p>In Latin, <em>examen</em> is the pointer of a balance, the needle that shows whether both pans are level. Code only gets in when the scale is level. The project was called SoftwareFactory until ADR-016.</p></details>
    <details><summary>Why so many ADRs?</summary><p>Every rule the harness enforces came from a real failure, and each one is written down with its trade-offs. They are all in <a href="https://github.com/carlosmachel/examen/tree/main/docs/adr" target="_blank" rel="noopener">docs/adr</a>.</p></details>
   </div>
@@ -977,89 +1020,104 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
 
     let lastT = performance.now();
     function tickBg(now) {
+      if (prefersReduced || document.hidden) {
+        rafId = null;
+        return;
+      }
+
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
 
-      if (!document.hidden) {
-        drawStaticGrid();
+      drawStaticGrid();
 
-        if (mouseX > 0 && mouseY > 0) {
-          const grad = ctx.createRadialGradient(mouseX, mouseY, 0, mouseX, mouseY, 220);
-          grad.addColorStop(0, 'rgba(202, 255, 0, 0.055)');
-          grad.addColorStop(1, 'rgba(202, 255, 0, 0)');
-          ctx.fillStyle = grad;
-          ctx.fillRect(mouseX - 220, mouseY - 220, 440, 440);
-        }
-
-        for (let i = rings.length - 1; i >= 0; i--) {
-          const r = rings[i];
-          r.r += 24 * dt;
-          r.a -= 0.7 * dt;
-          if (r.a <= 0) {
-            rings.splice(i, 1);
-            continue;
-          }
-          ctx.strokeStyle = 'rgba(202, 255, 0, ' + r.a.toFixed(3) + ')';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(r.x + 0.5, r.y + 0.5, r.r, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-
-        for (let i = 0; i < pulses.length; i++) {
-          const p = pulses[i];
-          const stepDist = p.speed * dt;
-          p.x += p.dx * stepDist;
-          p.y += p.dy * stepDist;
-          p.nextTurn -= stepDist;
-
-          if (p.nextTurn <= 0) {
-            const snapX = Math.round(p.x / STEP) * STEP;
-            const snapY = Math.round(p.y / STEP) * STEP;
-            p.x = snapX;
-            p.y = snapY;
-            if (p.dx !== 0) {
-              p.dx = 0;
-              p.dy = Math.random() > 0.5 ? 1 : -1;
-            } else {
-              p.dy = 0;
-              p.dx = Math.random() > 0.5 ? 1 : -1;
-            }
-            p.nextTurn = STEP * (2 + Math.floor(Math.random() * 5));
-            if (rings.length < 18) rings.push({ x: snapX, y: snapY, r: 2, a: 0.35 });
-          }
-
-          p.trail.push({ x: p.x, y: p.y });
-          if (p.trail.length > p.maxTrail) p.trail.shift();
-
-          if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) {
-            pulses[i] = spawnPulse();
-            continue;
-          }
-
-          if (p.trail.length > 1) {
-            for (let j = 1; j < p.trail.length; j++) {
-              const t0 = p.trail[j - 1];
-              const t1 = p.trail[j];
-              const ratio = j / p.trail.length;
-              ctx.strokeStyle = 'rgba(202, 255, 0, ' + (p.alpha * ratio * 0.75).toFixed(3) + ')';
-              ctx.lineWidth = 1.6;
-              ctx.beginPath();
-              ctx.moveTo(t0.x + 0.5, t0.y + 0.5);
-              ctx.lineTo(t1.x + 0.5, t1.y + 0.5);
-              ctx.stroke();
-            }
-          }
-
-          ctx.fillStyle = 'rgba(202, 255, 0, ' + Math.min(0.85, p.alpha * 1.9).toFixed(3) + ')';
-          ctx.save();
-          ctx.translate(p.x + 0.5, p.y + 0.5);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillRect(-2.2, -2.2, 4.4, 4.4);
-          ctx.restore();
-        }
+      if (mouseX > 0 && mouseY > 0) {
+        const grad = ctx.createRadialGradient(mouseX, mouseY, 0, mouseX, mouseY, 220);
+        grad.addColorStop(0, 'rgba(202, 255, 0, 0.055)');
+        grad.addColorStop(1, 'rgba(202, 255, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(mouseX - 220, mouseY - 220, 440, 440);
       }
-      rafId = requestAnimationFrame(tickBg);
+
+      for (let i = rings.length - 1; i >= 0; i--) {
+        const r = rings[i];
+        r.r += 24 * dt;
+        r.a -= 0.7 * dt;
+        if (r.a <= 0) {
+          rings.splice(i, 1);
+          continue;
+        }
+        ctx.strokeStyle = 'rgba(202, 255, 0, ' + r.a.toFixed(3) + ')';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(r.x + 0.5, r.y + 0.5, r.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < pulses.length; i++) {
+        const p = pulses[i];
+        const stepDist = p.speed * dt;
+        p.x += p.dx * stepDist;
+        p.y += p.dy * stepDist;
+        p.nextTurn -= stepDist;
+
+        if (p.nextTurn <= 0) {
+          const snapX = Math.round(p.x / STEP) * STEP;
+          const snapY = Math.round(p.y / STEP) * STEP;
+          p.x = snapX;
+          p.y = snapY;
+          if (p.dx !== 0) {
+            p.dx = 0;
+            p.dy = Math.random() > 0.5 ? 1 : -1;
+          } else {
+            p.dy = 0;
+            p.dx = Math.random() > 0.5 ? 1 : -1;
+          }
+          p.nextTurn = STEP * (2 + Math.floor(Math.random() * 5));
+          if (rings.length < 18) rings.push({ x: snapX, y: snapY, r: 2, a: 0.35 });
+        }
+
+        p.trail.push({ x: p.x, y: p.y });
+        if (p.trail.length > p.maxTrail) p.trail.shift();
+
+        if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) {
+          pulses[i] = spawnPulse();
+          continue;
+        }
+
+        if (p.trail.length > 1) {
+          for (let j = 1; j < p.trail.length; j++) {
+            const t0 = p.trail[j - 1];
+            const t1 = p.trail[j];
+            const ratio = j / p.trail.length;
+            ctx.strokeStyle = 'rgba(202, 255, 0, ' + (p.alpha * ratio * 0.75).toFixed(3) + ')';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(t0.x + 0.5, t0.y + 0.5);
+            ctx.lineTo(t1.x + 0.5, t1.y + 0.5);
+            ctx.stroke();
+          }
+        }
+
+        ctx.fillStyle = 'rgba(202, 255, 0, ' + Math.min(0.85, p.alpha * 1.9).toFixed(3) + ')';
+        ctx.save();
+        ctx.translate(p.x + 0.5, p.y + 0.5);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-2.2, -2.2, 4.4, 4.4);
+        ctx.restore();
+      }
+      rafId = document.hidden ? null : requestAnimationFrame(tickBg);
+    }
+
+    function syncBgAnimation() {
+      if (prefersReduced || document.hidden) {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = null;
+        return;
+      }
+      if (rafId === null) {
+        lastT = performance.now();
+        rafId = requestAnimationFrame(tickBg);
+      }
     }
 
     resizeBg();
@@ -1080,8 +1138,9 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         }, { passive: true });
       }
       initPulses();
-      rafId = requestAnimationFrame(tickBg);
     }
+    document.addEventListener('visibilitychange', syncBgAnimation);
+    syncBgAnimation();
   }
 
   /* 2. Scroll Reveal & Proof Counters */
@@ -1225,14 +1284,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
   const qsCopy = document.getElementById('qs-copy');
   if (qsCopy) {
     const qsCmds = [
-      'git clone https://github.com/carlosmachel/examen',
-      'cd examen',
-      'dotnet build Examen.slnx',
-      'dotnet test Examen.slnx --no-build',
-      'dotnet run --project src/Examen.Cli -- grill \\',
-      '  --workspace "$WORKSPACE" --state-dir "$STATE_DIR" \\',
-      '  --id WI-001 --title "Add feature" \\',
-      '  --idea "Implement a new CLI option" --stub'
+      'curl -fsSL https://raw.githubusercontent.com/carlosmachel/examen/main/scripts/install.sh | bash',
+      'cd my-project',
+      'examen setup',
+      'examen grill --id WI-001 --title "Add feature" --idea "Implement a CLI flag" --stub'
     ].join('\n');
 
     qsCopy.addEventListener('click', async () => {
@@ -1298,6 +1353,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
     const tabs = Array.from(document.querySelectorAll('.ftab'));
     const playBtn = document.getElementById('f-play');
     const restartBtn = document.getElementById('f-restart');
+    const factoryStage = document.querySelector('.factory-stage');
 
     const TONE = {
       lime: { hex: '#CAFF00', halo: 'rgba(202,255,0,.32)' },
@@ -1327,11 +1383,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           leds: ['#CAFF00', '#CAFF00'],
           gates: [true, true],
           passed: ['grill', 'cp1', 'imp', 'ver', 'rev', 'cp2', 'acc'],
-          metrics: { wt: 'merged → main (clean)', bt: 'build ✓ · 438/438 pass', rev: '0 blocking (ADR-009)', cost: '14,820 tok · $0.06' },
+          metrics: { wt: 'merged → main (clean)', bt: 'build ✓ · 597/597 pass', rev: '0 blocking (ADR-009)', cost: '14,820 tok · $0.06' },
           logs: [
             { tag: 'REVIEW', tone: 'red', msg: 'Attempt 1 blocked: 44-line stub & empty test caught' },
             { tag: 'RETRY', tone: 'amber', msg: 'Returned to Implementing (Attempt 2/3) in isolated worktree' },
-            { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) + 438 tests + ADR-009 scan clean' },
+            { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) + 597 tests + ADR-009 scan clean' },
             { tag: 'MERGED', tone: 'lime', msg: 'Checkpoint 2 approved · scale level · worktree pruned' }
           ]
         },
@@ -1342,10 +1398,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           { station: 'ver', path: 'mp-imp-ver', dur: 1200, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Verifying', callout: 'build ✓ · trivial test ✓', leds: ['#CAFF00', '#CAFF00'], log: { tag: 'GATE', tone: 'lime', msg: 'dotnet build & test green (template UnitTest1 passed)' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · test ✓', btTone: 'lime', rev: 'Starting scan…', cost: '5,920 tok · $0.02' },
           { station: 'rev', path: 'mp-ver-rev', dur: 1450, tone: 'red', stationState: 'is-fail', callout: '44-line stub blocked!', status: 'WI-042 · Attempt 1/3 · Blocked by ADR-009', log: { tag: 'BLOCKED', tone: 'red', msg: 'ADR-009 reviewer caught 44-line stub + empty test' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · trivial test', btTone: 'amber', rev: 'BLOCKED · Stub detected', revTone: 'red', cost: '8,310 tok · $0.03' },
           { station: 'imp', path: 'mp-retry-rev', dur: 1250, tone: 'amber', status: 'WI-042 · Attempt 2/3 · Retrying', callout: 'Retry · Attempt 2/3', attempt: 'Attempt 2/3', leds: ['#363636', '#363636'], log: { tag: 'RETRY', tone: 'amber', msg: 'Sent back to Implementing with blocking review findings' }, wt: 'wt/wi-042 (isolated)', bt: 'Re-running after fix', btTone: '', rev: 'Pending re-check', revTone: '', cost: '12,180 tok · $0.05' },
-          { station: 'ver', path: 'mp-imp-ver', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 2/3 · Verifying', callout: 'Build + 438 tests pass', leds: ['#CAFF00', '#CAFF00'], log: { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) · 438/438 offline tests pass' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Scanning diff…', cost: '12,180 tok · $0.05' },
-          { station: 'rev', path: 'mp-ver-rev', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 2/3 · Reviewing', callout: 'ADR-009 · 0 blocking', log: { tag: 'REVIEW', tone: 'lime', msg: 'Adversarial review clean: real assertions verified' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' },
-          { station: 'cp2', path: 'mp-rev-cp2', dur: 1200, tone: 'amber', status: 'WI-042 · AwaitingAcceptance', callout: 'Checkpoint 2 · accept --merge', gate2: true, log: { tag: 'HUMAN', tone: 'amber', msg: 'Checkpoint 2: diff & cost ledger approved by human' }, wt: 'wt/wi-042 ready', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' },
-          { station: 'acc', path: 'mp-cp2-acc', dur: 2200, tone: 'lime', status: 'WI-042 · Accepted · Merged', callout: 'Scale level · Merged', log: { tag: 'MERGED', tone: 'lime', msg: 'Merged to main with zero worktree residue' }, wt: 'merged → main (clean)', wtTone: 'lime', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' }
+          { station: 'ver', path: 'mp-imp-ver', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 2/3 · Verifying', callout: 'Build + 597 tests pass', leds: ['#CAFF00', '#CAFF00'], log: { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) · 597/597 offline tests pass' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Scanning diff…', cost: '12,180 tok · $0.05' },
+          { station: 'rev', path: 'mp-ver-rev', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 2/3 · Reviewing', callout: 'ADR-009 · 0 blocking', log: { tag: 'REVIEW', tone: 'lime', msg: 'Adversarial review clean: real assertions verified' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' },
+          { station: 'cp2', path: 'mp-rev-cp2', dur: 1200, tone: 'amber', status: 'WI-042 · AwaitingAcceptance', callout: 'Checkpoint 2 · accept --merge', gate2: true, log: { tag: 'HUMAN', tone: 'amber', msg: 'Checkpoint 2: diff & cost ledger approved by human' }, wt: 'wt/wi-042 ready', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' },
+          { station: 'acc', path: 'mp-cp2-acc', dur: 2200, tone: 'lime', status: 'WI-042 · Accepted · Merged', callout: 'Scale level · Merged', log: { tag: 'MERGED', tone: 'lime', msg: 'Merged to main with zero worktree residue' }, wt: 'merged → main (clean)', wtTone: 'lime', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '14,820 tok · $0.06' }
         ]
       },
       happy: {
@@ -1358,10 +1414,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           leds: ['#CAFF00', '#CAFF00'],
           gates: [true, true],
           passed: ['grill', 'cp1', 'imp', 'ver', 'rev', 'cp2', 'acc'],
-          metrics: { wt: 'merged → main (clean)', bt: 'build ✓ · 438/438 pass', rev: 'Clean · 0 blocking', cost: '9,440 tok · $0.04' },
+          metrics: { wt: 'merged → main (clean)', bt: 'build ✓ · 597/597 pass', rev: 'Clean · 0 blocking', cost: '9,440 tok · $0.04' },
           logs: [
             { tag: 'GRILL', tone: 'lime', msg: 'Checkpoint 1 approved · Spec + ADR locked' },
-            { tag: 'GATE', tone: 'lime', msg: 'Attempt 1/3: build (0 warn) and 438 tests pass' },
+            { tag: 'GATE', tone: 'lime', msg: 'Attempt 1/3: build (0 warn) and 597 tests pass' },
             { tag: 'REVIEW', tone: 'lime', msg: 'Adversarial review clean · 0 blocking findings' },
             { tag: 'MERGED', tone: 'lime', msg: 'Checkpoint 2 approved · merged to main' }
           ]
@@ -1370,10 +1426,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           { station: 'grill', path: null, dur: 1100, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Drafting Spec', callout: 'Spec + ADR locked', log: { tag: 'GRILL', tone: 'lime', msg: 'Read-only interview complete · Spec drafted' }, wt: 'main (read-only)', bt: 'Not started', rev: 'Queued', cost: '1,240 tok · $0.01' },
           { station: 'cp1', path: 'mp-grill-cp1', dur: 1150, tone: 'amber', status: 'WI-042 · AwaitingSpecApproval', callout: 'Checkpoint 1 · Approved', gate1: true, log: { tag: 'HUMAN', tone: 'amber', msg: 'Checkpoint 1: approve-spec signed' }, wt: 'wt/wi-042 created', bt: 'Queued', rev: 'Queued', cost: '1,240 tok · $0.01' },
           { station: 'imp', path: 'mp-cp1-imp', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Implementing', callout: 'Coding in worktree', attempt: 'Attempt 1/3', log: { tag: 'CODE', tone: 'lime', msg: 'Implementing in isolated worktree (Attempt 1/3)' }, wt: 'wt/wi-042 (isolated)', bt: 'Waiting for code', rev: 'Queued', cost: '6,820 tok · $0.03' },
-          { station: 'ver', path: 'mp-imp-ver', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Verifying', callout: 'Build + 438 tests pass', leds: ['#CAFF00', '#CAFF00'], log: { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) · 438/438 pass' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Scanning diff…', cost: '6,820 tok · $0.03' },
-          { station: 'rev', path: 'mp-ver-rev', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Reviewing', callout: 'ADR-009 · 0 blocking', log: { tag: 'REVIEW', tone: 'lime', msg: 'Adversarial read-only review clean' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' },
-          { station: 'cp2', path: 'mp-rev-cp2', dur: 1150, tone: 'amber', status: 'WI-042 · AwaitingAcceptance', callout: 'Checkpoint 2 · accept --merge', gate2: true, log: { tag: 'HUMAN', tone: 'amber', msg: 'Checkpoint 2: diff & cost ledger approved' }, wt: 'wt/wi-042 ready', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' },
-          { station: 'acc', path: 'mp-cp2-acc', dur: 2200, tone: 'lime', status: 'WI-042 · Accepted · Merged', callout: 'Scale level · Merged', log: { tag: 'MERGED', tone: 'lime', msg: 'Merged to main on first attempt' }, wt: 'merged → main (clean)', wtTone: 'lime', bt: 'build ✓ · 438/438 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' }
+          { station: 'ver', path: 'mp-imp-ver', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Verifying', callout: 'Build + 597 tests pass', leds: ['#CAFF00', '#CAFF00'], log: { tag: 'GATE', tone: 'lime', msg: 'dotnet build (0 warn) · 597/597 pass' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Scanning diff…', cost: '6,820 tok · $0.03' },
+          { station: 'rev', path: 'mp-ver-rev', dur: 1150, tone: 'lime', status: 'WI-042 · Attempt 1/3 · Reviewing', callout: 'ADR-009 · 0 blocking', log: { tag: 'REVIEW', tone: 'lime', msg: 'Adversarial read-only review clean' }, wt: 'wt/wi-042 (isolated)', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' },
+          { station: 'cp2', path: 'mp-rev-cp2', dur: 1150, tone: 'amber', status: 'WI-042 · AwaitingAcceptance', callout: 'Checkpoint 2 · accept --merge', gate2: true, log: { tag: 'HUMAN', tone: 'amber', msg: 'Checkpoint 2: diff & cost ledger approved' }, wt: 'wt/wi-042 ready', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' },
+          { station: 'acc', path: 'mp-cp2-acc', dur: 2200, tone: 'lime', status: 'WI-042 · Accepted · Merged', callout: 'Scale level · Merged', log: { tag: 'MERGED', tone: 'lime', msg: 'Merged to main on first attempt' }, wt: 'merged → main (clean)', wtTone: 'lime', bt: 'build ✓ · 597/597 pass', btTone: 'lime', rev: 'Clean · 0 blocking', revTone: 'lime', cost: '9,440 tok · $0.04' }
         ]
       },
       escalate: {
@@ -1411,14 +1467,54 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
 
     let activeScenario = 'stub';
     let stepIndex = 0;
-    let paused = false;
+    let paused = true;
+    let userPaused = false;
+    let factoryInView = false;
     let stepTimer = null;
     let moveRaf = null;
+    let resumeMove = null;
+    let stepDeadline = 0;
+    let remainingDwellMs = 0;
+    let stepSettled = false;
     let logsBuffer = [];
+    const factoryVisibilityThreshold = 0.15;
 
     function clearFactoryAnim() {
-      if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
-      if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = null; }
+      if (stepTimer !== null) { clearTimeout(stepTimer); stepTimer = null; }
+      if (moveRaf !== null) { cancelAnimationFrame(moveRaf); moveRaf = null; }
+      resumeMove = null;
+    }
+
+    function resetFactoryPlayback() {
+      clearFactoryAnim();
+      stepDeadline = 0;
+      remainingDwellMs = 0;
+      stepSettled = false;
+    }
+
+    function suspendFactoryAnim() {
+      if (stepTimer !== null) {
+        remainingDwellMs = Math.max(0, stepDeadline - performance.now());
+        clearTimeout(stepTimer);
+        stepTimer = null;
+      }
+      if (moveRaf !== null) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = null;
+      }
+    }
+
+    function scheduleStepAdvance(delayMs) {
+      remainingDwellMs = Math.max(0, delayMs);
+      stepDeadline = performance.now() + remainingDwellMs;
+      stepTimer = setTimeout(() => {
+        stepTimer = null;
+        stepDeadline = 0;
+        remainingDwellMs = 0;
+        stepSettled = false;
+        stepIndex++;
+        runStep();
+      }, remainingDwellMs);
     }
 
     function setTokenAppearance(tone, label, x, y) {
@@ -1496,7 +1592,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
     }
 
     function applyStaticSnapshot(scenarioKey) {
-      clearFactoryAnim();
+      resetFactoryPlayback();
       resetStations();
       const s = SCENARIOS[scenarioKey].staticSummary;
       s.passed.forEach((k) => {
@@ -1547,10 +1643,16 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         return;
       }
       const total = pathEl.getTotalLength();
-      const start = performance.now();
+      let elapsedMs = 0;
+      let lastT = performance.now();
       function frame(now) {
-        if (paused) return;
-        const t = Math.min(1, (now - start) / duration);
+        if (paused) {
+          moveRaf = null;
+          return;
+        }
+        elapsedMs = Math.min(duration, elapsedMs + Math.max(0, now - lastT));
+        lastT = now;
+        const t = duration > 0 ? elapsedMs / duration : 1;
         const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
         const p = pathEl.getPointAtLength(eased * total);
         setTokenAppearance(tone, calloutLabel, p.x, p.y);
@@ -1558,14 +1660,22 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
           moveRaf = requestAnimationFrame(frame);
         } else {
           moveRaf = null;
+          resumeMove = null;
           if (onDone) onDone();
         }
       }
-      moveRaf = requestAnimationFrame(frame);
+      resumeMove = () => {
+        lastT = performance.now();
+        moveRaf = requestAnimationFrame(frame);
+      };
+      resumeMove();
     }
 
     function runStep() {
       if (paused) return;
+      stepSettled = false;
+      stepDeadline = 0;
+      remainingDwellMs = 0;
       const scenario = SCENARIOS[activeScenario];
       if (stepIndex >= scenario.steps.length) {
         stepIndex = 0;
@@ -1639,11 +1749,30 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         renderLog(logsBuffer);
 
         const dwellMs = Math.max(450, st.dur - travelMs);
-        stepTimer = setTimeout(() => {
-          stepIndex++;
-          runStep();
-        }, dwellMs);
+        stepSettled = true;
+        scheduleStepAdvance(dwellMs);
       });
+    }
+
+    function syncFactoryPlayback() {
+      const shouldPause = prefersReduced || userPaused || document.hidden || !factoryInView;
+      const wasPaused = paused;
+      paused = shouldPause;
+      if (factoryStage) {
+        factoryStage.classList.toggle('is-simulation-paused', paused);
+      }
+      if (wasPaused !== paused) {
+        if (paused) {
+          suspendFactoryAnim();
+        } else if (stepSettled) {
+          scheduleStepAdvance(remainingDwellMs);
+        } else if (resumeMove) {
+          resumeMove();
+        } else {
+          runStep();
+        }
+      }
+      if (playBtn) playBtn.textContent = paused ? 'Play' : 'Pause';
     }
 
     function startScenario(key) {
@@ -1659,13 +1788,13 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         return;
       }
 
-      clearFactoryAnim();
+      resetFactoryPlayback();
       resetStations();
       logsBuffer = [];
       stepIndex = 0;
-      paused = false;
-      if (playBtn) playBtn.textContent = 'Pause';
-      runStep();
+      paused = true;
+      userPaused = false;
+      syncFactoryPlayback();
     }
 
     tabs.forEach((tab) => {
@@ -1677,13 +1806,8 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
         playBtn.style.display = 'none';
       } else {
         playBtn.addEventListener('click', () => {
-          paused = !paused;
-          playBtn.textContent = paused ? 'Play' : 'Pause';
-          if (paused) {
-            clearFactoryAnim();
-          } else {
-            runStep();
-          }
+          userPaused = !userPaused;
+          syncFactoryPlayback();
         });
       }
     }
@@ -1695,6 +1819,29 @@ footer a{text-decoration:none}footer a:hover{color:var(--g)}
     window.addEventListener('resize', () => {
       updateMobileToken(lastMobileStation, mToken ? mToken.getAttribute('data-tone') : 'lime');
     }, { passive: true });
+
+    document.addEventListener('visibilitychange', syncFactoryPlayback);
+    if (factoryStage && 'IntersectionObserver' in window) {
+      const factoryObserver = new IntersectionObserver((entries) => {
+        factoryInView = entries.some((entry) => entry.target === factoryStage
+          && entry.intersectionRatio >= factoryVisibilityThreshold);
+        syncFactoryPlayback();
+      }, { threshold: factoryVisibilityThreshold });
+      factoryObserver.observe(factoryStage);
+    } else if (factoryStage) {
+      const updateFactoryVisibility = () => {
+        const rect = factoryStage.getBoundingClientRect();
+        const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+        const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+        const visibleArea = visibleWidth * visibleHeight;
+        const stageArea = rect.width * rect.height;
+        factoryInView = stageArea > 0 && visibleArea / stageArea >= factoryVisibilityThreshold;
+        syncFactoryPlayback();
+      };
+      window.addEventListener('scroll', updateFactoryVisibility, { passive: true });
+      window.addEventListener('resize', updateFactoryVisibility, { passive: true });
+      updateFactoryVisibility();
+    }
 
     startScenario('stub');
   }

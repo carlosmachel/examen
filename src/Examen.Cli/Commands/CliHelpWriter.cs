@@ -1,4 +1,5 @@
 using Examen.Agents.Providers;
+using Examen.Orchestrator.Application;
 
 namespace Examen.Cli.Commands;
 
@@ -6,20 +7,28 @@ internal static class CliHelpWriter
 {
     public static void Write(TextWriter stdout)
     {
-        stdout.WriteLine("Examen CLI (ADR-004 Composition Root)");
+        stdout.WriteLine("Examen CLI (Unified Single-Binary Host — ADR-004 / ADR-019)");
         stdout.WriteLine();
         stdout.WriteLine("Commands:");
-        stdout.WriteLine("  grill           --workspace <dir> --state-dir <dir> --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
-        stdout.WriteLine("  revise-spec     --workspace <dir> --state-dir <dir> --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
-        stdout.WriteLine("  init            --workspace <dir> --state-dir <dir> --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
-        stdout.WriteLine("  approve-spec    --state-dir <dir> --id <id> [--actor <name>]");
-        stdout.WriteLine("  run             --workspace <dir> --state-dir <dir> --id <id> [--stub] [--skip-review] [--no-worktree] [--protect-path <pattern>]... [--allow-protected-paths] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
-        stdout.WriteLine("  status          --state-dir <dir> --id <id>");
-        stdout.WriteLine("  diff            --state-dir <dir> --id <id> [--stat]");
-        stdout.WriteLine("  accept          --state-dir <dir> --id <id> [--merge] [--actor <name>]");
-        stdout.WriteLine("  request-changes --state-dir <dir> --id <id> --feedback <msg> [--actor <name>]");
-        stdout.WriteLine("  resume          --state-dir <dir> --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
-        stdout.WriteLine("  reject          --state-dir <dir> --id <id> --reason <msg> [--actor <name>]");
+        stdout.WriteLine("  setup           [--workspace <dir>] [--agent agy|claude|opencode|github-copilot|all]... [--stack dotnet|python|go|rust|node] [--with-mcp] [--force] [--json]");
+        stdout.WriteLine("                  --agent is repeatable; defaults to all built-in profiles. Use '--agent all' alone.");
+        stdout.WriteLine("  grill           [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
+        stdout.WriteLine("  revise-spec     [--workspace <dir>] [--state-dir <dir>] --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
+        stdout.WriteLine("  init            [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
+        stdout.WriteLine("  approve-spec    [--workspace <dir>] [--state-dir <dir>] --id <id> [--actor <name>]");
+        stdout.WriteLine("  run             [--workspace <dir>] [--state-dir <dir>] --id <id> [--stub] [--skip-review] [--no-worktree] [--protect-path <pattern>]... [--allow-protected-paths] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
+        stdout.WriteLine("  status          [--workspace <dir>] [--state-dir <dir>] --id <id> [--json]");
+        stdout.WriteLine("  diff            [--workspace <dir>] [--state-dir <dir>] --id <id> [--stat] [--json]");
+        stdout.WriteLine("  accept          [--workspace <dir>] [--state-dir <dir>] --id <id> [--merge] [--actor <name>]");
+        stdout.WriteLine("  request-changes [--workspace <dir>] [--state-dir <dir>] --id <id> --feedback <msg> [--actor <name>]");
+        stdout.WriteLine("  resume          [--workspace <dir>] [--state-dir <dir>] --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
+        stdout.WriteLine("  reject          [--workspace <dir>] [--state-dir <dir>] --id <id> --reason <msg> [--actor <name>]");
+        stdout.WriteLine("  mcp             Start the MCP stdio server (pure JSON-RPC on stdout; logs on stderr)");
+        stdout.WriteLine("  --version, -v   Print version and exit");
+        stdout.WriteLine();
+        stdout.WriteLine("Portable workspace & state defaults (when --workspace / --state-dir are omitted):");
+        stdout.WriteLine($"  --workspace > {WorkspaceDefaultsResolver.WorkspaceEnvVar} > upward .git walk");
+        stdout.WriteLine($"  --state-dir > {WorkspaceDefaultsResolver.StateDirEnvVar} > ~/.examen/states/<repo>-<hash> or %LOCALAPPDATA%\\examen\\states\\<repo>-<hash>");
         stdout.WriteLine();
         stdout.WriteLine("Environment variables (required for 'grill', 'revise-spec', and 'run' without --stub):");
         stdout.WriteLine($"  {LlmProviderOptions.ProviderEnvVar} ('azure-openai' | 'openai' | 'openai-compatible')");

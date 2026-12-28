@@ -22,9 +22,11 @@ internal static class TestCliApp
     public static ExamenCliApp Create(
         Func<string, string?>? getEnvironmentVariable = null,
         Func<LlmProviderOptions, IChatClient>? chatClientFactory = null,
-        TimeSpan? progressInterval = null) =>
+        TimeSpan? progressInterval = null,
+        Func<string>? getCurrentDirectory = null) =>
         new ExamenCliApp(
             getEnvironmentVariable,
             chatClientFactory,
-            progressInterval ?? DisabledProgressInterval);
+            progressInterval ?? DisabledProgressInterval,
+            getCurrentDirectory ?? Path.GetTempPath);
 }

@@ -38,6 +38,11 @@ public sealed class ExamenInputValidationException : InvalidOperationException
         : base(message)
     {
     }
+
+    public ExamenInputValidationException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
 }
 
 public static class ControlDataPlaneGuard
@@ -58,7 +63,10 @@ public static class ControlDataPlaneGuard
     // ADR-018: the identity of a state directory for single-flight run tracking (symlinks resolved), so two
     // spellings of the same Control Plane can never host overlapping runs of one work item.
     public static string ResolveCanonicalStateRoot(string stateDirPath) =>
-        ResolveCanonicalPath(NormalizeNonEmptyPath(stateDirPath, "--state-dir"));
+        ResolveCanonicalNormalizedPath(NormalizeNonEmptyPath(stateDirPath, "--state-dir"));
+
+    public static string ResolveCanonicalPath(string path) =>
+        ResolveCanonicalNormalizedPath(NormalizeNonEmptyPath(path, nameof(path)));
 
     public static ControlDataPlanePaths ValidateAndResolve(string workspacePath, string stateDirPath)
     {
@@ -67,8 +75,8 @@ public static class ControlDataPlaneGuard
 
         EnsureNoOverlap(normalizedWorkspace, normalizedState);
 
-        var canonicalWorkspace = ResolveCanonicalPath(normalizedWorkspace);
-        var canonicalState = ResolveCanonicalPath(normalizedState);
+        var canonicalWorkspace = ResolveCanonicalNormalizedPath(normalizedWorkspace);
+        var canonicalState = ResolveCanonicalNormalizedPath(normalizedState);
 
         EnsureNoOverlap(canonicalWorkspace, canonicalState);
 
@@ -187,42 +195,101 @@ public static class ControlDataPlaneGuard
         return candidateChild.StartsWith(parentWithSeparator, PathComparison);
     }
 
-    private static string ResolveCanonicalPath(string normalizedPath)
+    private static string ResolveCanonicalNormalizedPath(string normalizedPath)
     {
-        var pendingSegments = new Stack<string>();
-        var current = normalizedPath;
+        var linkCount = 0;
+        return ResolvePathComponents(normalizedPath, ref linkCount, requireExisting: false);
+    }
 
-        while (!string.IsNullOrEmpty(current) && !Directory.Exists(current))
+    private static string ResolvePathComponents(string path, ref int linkCount, bool requireExisting)
+    {
+        var root = Path.GetPathRoot(path)
+            ?? throw new ControlDataPlaneViolationException($"Cannot resolve path '{path}'.");
+        var current = root;
+        var segments = path[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var segment in segments)
         {
-            var name = Path.GetFileName(current);
-            var parent = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, PathComparison))
+            if (segment == ".")
             {
-                break;
+                continue;
             }
 
-            if (!string.IsNullOrEmpty(name))
+            if (segment == "..")
             {
-                pendingSegments.Push(name);
+                current = Path.GetDirectoryName(current) ?? root;
+                continue;
             }
 
-            current = parent;
-        }
-
-        if (Directory.Exists(current))
-        {
-            var linkTarget = Directory.ResolveLinkTarget(current, returnFinalTarget: true);
-            if (linkTarget is not null)
-            {
-                current = Path.GetFullPath(linkTarget.FullName);
-            }
-        }
-
-        while (pendingSegments.Count > 0)
-        {
-            current = Path.Combine(current, pendingSegments.Pop());
+            current = ResolvePathComponent(Path.Combine(current, segment), ref linkCount, requireExisting);
         }
 
         return NormalizePath(current);
+    }
+
+    private static string ResolvePathComponent(string path, ref int linkCount, bool requireExisting)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (FileNotFoundException)
+        {
+            return HandleMissingComponent(path, requireExisting);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return HandleMissingComponent(path, requireExisting);
+        }
+
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            return ResolveLink(path, ref linkCount);
+        }
+
+        if ((attributes & FileAttributes.Directory) == 0)
+        {
+            throw new ControlDataPlaneViolationException($"Path component is not a directory: '{path}'.");
+        }
+
+        return path;
+    }
+
+    private static string HandleMissingComponent(string path, bool requireExisting) =>
+        requireExisting
+            ? throw new ControlDataPlaneViolationException($"Link target does not exist: '{path}'.")
+            : path;
+
+    private static string ResolveLink(string path, ref int linkCount)
+    {
+        if (++linkCount > 40)
+        {
+            throw new ControlDataPlaneViolationException($"Too many symbolic links while resolving '{path}'.");
+        }
+
+        var target = new DirectoryInfo(path).LinkTarget;
+        if (string.IsNullOrEmpty(target))
+        {
+            throw new ControlDataPlaneViolationException($"Cannot resolve link or reparse point '{path}'.");
+        }
+
+        if (Path.IsPathRooted(target) && !Path.IsPathFullyQualified(target))
+        {
+            throw new ControlDataPlaneViolationException($"Link target is not fully qualified: '{path}'.");
+        }
+
+        var targetPath = Path.IsPathFullyQualified(target)
+            ? target
+            : Path.Combine(Path.GetDirectoryName(path)!, target);
+        var resolved = ResolvePathComponents(targetPath, ref linkCount, requireExisting: true);
+        if (!Directory.Exists(resolved))
+        {
+            throw new ControlDataPlaneViolationException($"Link target is not an existing directory: '{path}'.");
+        }
+
+        return resolved;
     }
 }

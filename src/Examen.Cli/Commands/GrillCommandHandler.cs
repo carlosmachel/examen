@@ -38,9 +38,7 @@ internal static class GrillCommandHandler
         var force = command.HasFlag("force");
         var useStub = command.HasFlag("stub");
 
-        var planes = CliCommandSupport.ValidatePlanesAndWorkspace(
-            command.GetRequiredOption("workspace"),
-            command.GetRequiredOption("state-dir"));
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
         var artifacts = ResolveNewArtifactPaths(command, id, planes.WorkspaceRoot, workspaceGuard);
         var targets = CliCommandSupport.ParseVerificationTargets(command.GetOptionValues("target"), workspaceGuard);
@@ -125,9 +123,7 @@ internal static class GrillCommandHandler
         var actor = command.GetOptionalOption("actor") ?? "human";
         var useStub = command.HasFlag("stub");
 
-        var planes = CliCommandSupport.ValidatePlanesAndWorkspace(
-            command.GetRequiredOption("workspace"),
-            command.GetRequiredOption("state-dir"));
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
         var item = await CliCommandSupport.LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
