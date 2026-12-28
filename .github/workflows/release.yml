@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - rid: osx-arm64
-            os: macos-14
+            os: macos-latest
             archive_ext: tar.gz
             binary_name: examen
           - rid: osx-x64
