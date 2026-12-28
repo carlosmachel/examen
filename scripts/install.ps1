@@ -21,6 +21,24 @@ function Resolve-ReleaseTag {
     return [string]$release.tag_name
 }
 
+function Get-Sha256Hash {
+    param([string]$Path)
+
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        }
+        finally {
+            $stream.Dispose()
+        }
+    }
+    finally {
+        $sha256.Dispose()
+    }
+}
+
 if (-not [System.Environment]::Is64BitOperatingSystem) {
     throw 'Unsupported Windows architecture: win-x64 is required.'
 }
@@ -54,7 +72,7 @@ try {
         throw "SHA256 verification failed: no checksum entry for '$archiveName' in SHA256SUMS.txt."
     }
 
-    $actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actualHash = Get-Sha256Hash -Path $archivePath
     if ($actualHash -ne $expectedHash) {
         throw "SHA256 verification failed for '$archiveName': expected $expectedHash, got $actualHash."
     }

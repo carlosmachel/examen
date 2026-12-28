@@ -13,7 +13,7 @@
 
 **Examen** is a clean-room, deterministic **harness for AI coding agents** written in **C# / .NET 10** (`Examen.slnx`), distributed as a **single self-contained `examen` binary** (no `.NET SDK` or repository clone required for users). LLM coding agents work inside a strict **Finite State Machine (FSM)** with **two Human-in-the-Loop (HITL) approval checkpoints**. CLI + Skill instructs the agent to seek human approval rather than technically enforcing it; `examen mcp` uses **MCP form elicitation** through a trusted client host by default (see [integration limitations](#cli--skill-vs-examen-mcp)). Each work item gets **bounded autonomous retries** (`MaxAttempts = 3`) with **verify-on-budget-exhaustion**, deterministic build/test verification, **adversarial read-only code review**, **Git worktree isolation with two-layer protected-path defense**, **multi-provider per-role LLM routing** (Azure OpenAI, OpenAI, Ollama / LM Studio), and **OpenTelemetry + FinOps observability**.
 
-> **18 Accepted ADRs** (`ADR-001` through `ADR-013`, plus `ADR-015` through `ADR-019`; `ADR-014` is reserved for the Discovery Brief) are implemented and verified with **650/650 deterministic offline xUnit tests** and **0 build warnings** (`TreatWarningsAsErrors=true`, `SonarAnalyzer.CSharp`, and `ArchitectureBoundaryTests`).
+> **18 Accepted ADRs** (`ADR-001` through `ADR-013`, plus `ADR-015` through `ADR-019`; `ADR-014` is unused) are implemented and verified with **650/650 deterministic offline xUnit tests** and **0 build warnings** (`TreatWarningsAsErrors=true`, `SonarAnalyzer.CSharp`, and `ArchitectureBoundaryTests`).
 
 ---
 
@@ -342,7 +342,7 @@ export EXAMEN_LLM_OUTPUT_COST_PER_1M="10.00"
 17. [ADR-018: Long-Running MCP Execution, Cancellation-Safe FinOps, and Per-Work-Item Concurrency Safety](docs/adr/018-long-running-mcp-execution-and-concurrency-safety.md)
 18. [ADR-019: Unified Single-Binary Distribution, Portable Workspace State, and CLI-First Agent Setup](docs/adr/019-unified-distribution-and-cli-first-setup.md)
 
-> `ADR-014` is reserved for the Discovery Brief. ADRs 001–015 keep the historical `SoftwareFactory` / `Factory.*` / `factory_*` names from when they were decided.
+> `ADR-014` is unused. ADRs 001–015 keep the historical `SoftwareFactory` / `Factory.*` / `factory_*` names from when they were decided.
 
 ---
 

@@ -133,7 +133,7 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Setup_BothSkillsRequireConfirmationForEveryHumanDecision_AndStateAuthorizationLimitation()
+    public async Task Setup_AllGeneratedSkillsRequireConfirmationForEveryHumanDecision_AndStateAuthorizationLimitation()
     {
         var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "human-decision-skills")).FullName;
         var service = new ProjectSetupService(_ => null, defaultStateBaseOverride: Path.Combine(_tempRoot, "state-home"));
@@ -142,7 +142,9 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
         string[] skillPaths =
         [
             ".agents/plugins/examen/skills/examen-cli/SKILL.md",
-            ".claude/skills/examen-cli/SKILL.md"
+            ".claude/skills/examen-cli/SKILL.md",
+            ".opencode/skills/examen-cli/SKILL.md",
+            ".github/skills/examen-cli/SKILL.md"
         ];
         string[] commands = ["approve-spec", "accept", "request-changes", "resume", "reject"];
         foreach (var skillPath in skillPaths)

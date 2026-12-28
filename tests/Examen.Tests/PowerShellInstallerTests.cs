@@ -96,7 +96,7 @@ public sealed class PowerShellInstallerTests : IDisposable
             installedExecutable,
             extractionMarker,
             harnessPath,
-            archiveHash);
+            Convert.ToHexStringLower(SHA256.HashData(payload)));
     }
 
     private static async Task<InstallerResult> RunInstallerAsync(InstallerFixture fixture)
@@ -159,6 +159,10 @@ public sealed class PowerShellInstallerTests : IDisposable
     private static string CreateHarness(string installerPath) => $$"""
         $ErrorActionPreference = 'Stop'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+        function Get-FileHash {
+            throw 'Get-FileHash is unavailable in this installer test.'
+        }
 
         function Invoke-WebRequest {
             param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
