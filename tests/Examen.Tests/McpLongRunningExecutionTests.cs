@@ -169,6 +169,43 @@ public sealed class McpLongRunningExecutionTests : IDisposable
     }
 
     [Fact]
+    public async Task SingleFlight_RejectsIntermediateSymlinkAliasForSameState()
+    {
+        var alias = Path.Combine(_tempRoot, "alias");
+        try
+        {
+            Directory.CreateSymbolicLink(alias, _tempRoot);
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        await SeedImplementingAsync("WI-SF-LINK");
+        var script = new GatedChatScript();
+        await using var session = await RunToolsSession.StartAsync(script.CreateClient);
+        try
+        {
+            var start = await session.CallJsonAsync("examen_run_start", RunArgs("WI-SF-LINK"));
+            await script.Entered.WaitAsync();
+            var aliasedArgs = RunArgs("WI-SF-LINK");
+            aliasedArgs["stateDir"] = Path.Combine(alias, "state");
+            Assert.Contains("already has an active run", await session.CallErrorAsync("examen_run", aliasedArgs));
+            script.Release();
+            var finished = await session.CallJsonAsync("examen_run_status", new()
+            {
+                ["runId"] = start.GetProperty("runId").GetString(),
+                ["waitSeconds"] = 30
+            });
+            Assert.Equal("completed", finished.GetProperty("status").GetString());
+        }
+        finally
+        {
+            script.Release();
+        }
+    }
+
+    [Fact]
     public async Task SynchronousRun_EmitsProgressNotifications_WhenClientSendsProgressToken()
     {
         const string StartedMessage = "examen_run started for work item 'WI-PROG'";
