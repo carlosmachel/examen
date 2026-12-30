@@ -129,20 +129,70 @@ public sealed class WorkspaceDefaultsResolverTests : IDisposable
             [WorkspaceDefaultsResolver.StateDirEnvVar] = stateInsideRepo
         };
 
-        Assert.Throws<ControlDataPlaneViolationException>(
+        var configuredStateException = Assert.Throws<ControlDataPlaneViolationException>(
             () => WorkspaceDefaultsResolver.ResolvePlanes(
                 null,
                 null,
                 repoDir,
                 key => env.TryGetValue(key, out var v) ? v : null));
+        Assert.DoesNotContain("HOME", configuredStateException.Message, StringComparison.Ordinal);
 
-        Assert.Throws<ControlDataPlaneViolationException>(
+        var defaultStateException = Assert.Throws<ControlDataPlaneViolationException>(
             () => WorkspaceDefaultsResolver.ResolvePlanes(
                 null,
                 null,
                 repoDir,
                 _ => null,
                 defaultStateBaseOverride: repoDir));
+        AssertDefaultStateCollisionHint(defaultStateException);
+    }
+
+    [Fact]
+    public void ResolverMethods_DefaultStateCollisionsIncludeSandboxGuidance()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "default-collision")).FullName;
+        Directory.CreateDirectory(Path.Combine(workspace, ".git"));
+        Action[] expectedMessageChecks =
+        [
+            () => AssertDefaultStateCollisionHint(Assert.Throws<ControlDataPlaneViolationException>(
+                () => WorkspaceDefaultsResolver.ResolvePlanes(
+                    workspace, null, workspace, _ => null, defaultStateBaseOverride: workspace))),
+            () => AssertDefaultStateCollisionHint(Assert.Throws<ControlDataPlaneViolationException>(
+                () => WorkspaceDefaultsResolver.ResolveExistingWorkspacePlanes(
+                    workspace, null, workspace, _ => null, defaultStateBaseOverride: workspace))),
+            () => AssertDefaultStateCollisionHint(Assert.Throws<ControlDataPlaneViolationException>(
+                () => WorkspaceDefaultsResolver.ResolveStateDir(
+                    null, workspace, workspace, _ => null, defaultStateBaseOverride: workspace)))
+        ];
+
+        foreach (var assertMessage in expectedMessageChecks)
+        {
+            assertMessage();
+        }
+    }
+
+    [Fact]
+    public void ResolverMethods_ExplicitAndEnvironmentStateCollisionsDoNotClaimHomeOrigin()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "configured-collision")).FullName;
+        Directory.CreateDirectory(Path.Combine(workspace, ".git"));
+        var nestedStateDir = Path.Combine(workspace, "state");
+        string? ReadEnvironment(string name) =>
+            name == WorkspaceDefaultsResolver.StateDirEnvVar ? nestedStateDir : null;
+
+        var explicitException = Assert.Throws<ControlDataPlaneViolationException>(
+            () => WorkspaceDefaultsResolver.ResolvePlanes(
+                workspace, nestedStateDir, workspace, _ => null));
+        var existingWorkspaceException = Assert.Throws<ControlDataPlaneViolationException>(
+            () => WorkspaceDefaultsResolver.ResolveExistingWorkspacePlanes(
+                workspace, null, workspace, ReadEnvironment));
+        var stateDirException = Assert.Throws<ControlDataPlaneViolationException>(
+            () => WorkspaceDefaultsResolver.ResolveStateDir(
+                null, workspace, workspace, ReadEnvironment));
+
+        AssertCleanConfiguredStateCollision(explicitException);
+        AssertCleanConfiguredStateCollision(existingWorkspaceException);
+        AssertCleanConfiguredStateCollision(stateDirException);
     }
 
     [Theory]
@@ -272,6 +322,24 @@ public sealed class WorkspaceDefaultsResolverTests : IDisposable
         {
             return false;
         }
+    }
+
+    private static void AssertDefaultStateCollisionHint(ControlDataPlaneViolationException exception)
+    {
+        Assert.Contains("must not be inside Data Plane", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("user home/profile directory", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("sandbox", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("HOME", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("--state-dir <dir>", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("EXAMEN_STATE_DIR", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("outside the workspace", exception.Message, StringComparison.Ordinal);
+    }
+
+    private static void AssertCleanConfiguredStateCollision(ControlDataPlaneViolationException exception)
+    {
+        Assert.Contains("must not be inside Data Plane", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("HOME", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("EXAMEN_STATE_DIR", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
