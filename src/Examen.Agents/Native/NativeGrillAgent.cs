@@ -204,12 +204,17 @@ public sealed class NativeGrillAgent : IGrillAgent
         builder.AppendLine("- Reply in the exact same language used by the user in Initial Idea / Human Revision Feedback.");
         if (isRevision)
         {
-            builder.AppendLine("- Preserve valid decisions from the existing Spec and ADR while resolving every point raised in Human Revision Feedback.");
+            builder.AppendLine("- Preserve valid decisions from the existing Spec and ADR, when present, while resolving every point raised in Human Revision Feedback.");
         }
 
+        builder.AppendLine(request.IncludeAdr
+            ? "- Include a durable ADR for architectural decisions, contracts, boundaries, and trade-offs; do not include brittle source line numbers or private implementation details."
+            : "- ADR is not requested: omit \"adr_markdown\" or set it to null.");
+
+        var adrRequirement = request.IncludeAdr ? " and \"adr_markdown\"" : string.Empty;
         var closingInstruction = request.ForceFinalize
-            ? "Finalization is requested now. You MUST return JSON with status=\"ready_to_draft\" and complete \"spec_markdown\", \"adr_markdown\", and \"summary\"."
-            : "Return strictly a single JSON object with either status=\"needs_more_info\" (containing EXACTLY 1 short, atomic, non-compound question in \"questions\", with concise options and a recommended default when helpful) or status=\"ready_to_draft\" (with complete spec_markdown, adr_markdown, and summary).";
+            ? $"Finalization is requested now. You MUST return JSON with status=\"ready_to_draft\", complete \"spec_markdown\"{adrRequirement}, and \"summary\"."
+            : $"Return strictly a single JSON object with either status=\"needs_more_info\" (containing EXACTLY 1 short, atomic, non-compound question in \"questions\", with concise options and a recommended default when helpful) or status=\"ready_to_draft\" (with complete spec_markdown{adrRequirement} and summary).";
         builder.Append(closingInstruction);
     }
 
@@ -331,26 +336,35 @@ public sealed class NativeGrillAgent : IGrillAgent
         var adrMarkdown = StructuredJsonExtractor.TryGetString(root, "adr_markdown", "adrMarkdown");
         var summary = StructuredJsonExtractor.TryGetString(root, "summary");
 
-        if (string.IsNullOrWhiteSpace(specMarkdown) || string.IsNullOrWhiteSpace(adrMarkdown))
+        if (string.IsNullOrWhiteSpace(specMarkdown)
+            || (request.IncludeAdr && string.IsNullOrWhiteSpace(adrMarkdown)))
         {
             return CreateFailedResult(
                 iterationsUsed,
                 tokenUsage,
-                "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown' or 'adr_markdown'.");
+                request.IncludeAdr
+                    ? "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown' or 'adr_markdown'."
+                    : "Grill agent returned status 'ready_to_draft' with missing 'spec_markdown'.");
         }
 
+        var effectiveAdrMarkdown = request.IncludeAdr ? adrMarkdown!.Trim() : null;
         var effectiveSummary = string.IsNullOrWhiteSpace(summary)
-            ? $"Drafted Spec and ADR for '{request.WorkItemId}' ({request.Title})."
+            ? BuildFallbackSummary(request)
             : summary.Trim();
 
         return new GrillTurnResult(
             Status: GrillTurnStatus.ReadyToDraft,
             Questions: [],
-            Draft: new GrillDraft(specMarkdown.Trim(), adrMarkdown.Trim(), effectiveSummary),
+            Draft: new GrillDraft(specMarkdown.Trim(), effectiveAdrMarkdown, effectiveSummary),
             IterationsUsed: iterationsUsed,
             TokenUsage: tokenUsage,
             ErrorMessage: null);
     }
+
+    private static string BuildFallbackSummary(GrillSessionRequest request) =>
+        request.IncludeAdr
+            ? $"Drafted Spec and ADR for '{request.WorkItemId}' ({request.Title})."
+            : $"Drafted Spec for '{request.WorkItemId}' ({request.Title}).";
 
     private static GrillTurnResult CreateFailedResult(
         int iterationsUsed,

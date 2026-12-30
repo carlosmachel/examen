@@ -146,7 +146,7 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
             ".opencode/skills/examen-cli/SKILL.md",
             ".github/skills/examen-cli/SKILL.md"
         ];
-        string[] commands = ["approve-spec", "accept", "request-changes", "resume", "reject"];
+        string[] commands = ["approve-spec", "accept", "request-changes", "resume", "reopen-spec", "reject"];
         foreach (var skillPath in skillPaths)
         {
             var content = await File.ReadAllTextAsync(Path.Combine(workspace, skillPath));

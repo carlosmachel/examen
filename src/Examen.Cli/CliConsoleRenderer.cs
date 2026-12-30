@@ -101,7 +101,7 @@ internal sealed class CliConsoleRenderer
         WorkItemContext item,
         string summary,
         string specFullPath,
-        string adrFullPath,
+        string? adrFullPath,
         ControlDataPlanePaths planes,
         string nextStepMessage)
     {
@@ -113,7 +113,7 @@ internal sealed class CliConsoleRenderer
             table.AddRow("[grey]WorkItem[/]", $"[bold]{Markup.Escape(item.Id)}[/] -> [bold green]{item.State}[/] (HITL 1)");
             table.AddRow("[grey]Summary[/]", Markup.Escape(summary));
             table.AddRow("[grey]Spec[/]", Markup.Escape(specFullPath));
-            table.AddRow("[grey]ADR[/]", Markup.Escape(adrFullPath));
+            table.AddRow("[grey]ADR[/]", Markup.Escape(adrFullPath ?? "(none)"));
             table.AddRow("[grey]StateDir[/]", Markup.Escape(planes.WorkItemsDirectory));
 
             var panel = new Panel(table)
@@ -133,7 +133,7 @@ internal sealed class CliConsoleRenderer
         await _stdout.WriteLineAsync($"{heading} for '{item.Id}' -> State: '{item.State}' (HITL 1).").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  Summary:  {summary}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  Spec:     {specFullPath}").ConfigureAwait(false);
-        await _stdout.WriteLineAsync($"  ADR:      {adrFullPath}").ConfigureAwait(false);
+        await _stdout.WriteLineAsync($"  ADR:      {adrFullPath ?? "(none)"}").ConfigureAwait(false);
         await _stdout.WriteLineAsync($"  StateDir: {planes.WorkItemsDirectory}").ConfigureAwait(false);
         await _stdout.WriteLineAsync(nextStepMessage).ConfigureAwait(false);
     }

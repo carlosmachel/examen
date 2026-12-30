@@ -5,7 +5,7 @@ public sealed record NativeReviewAgentOptions
     public const string DefaultSystemInstructions =
         "You are an adversarial Principal Software Engineer performing a pre-acceptance semantic code review (ADR-009). " +
         "You have strictly read-only workspace tools (list_files, read_file) and operate in an independent clean context from the coding agent. " +
-        "Inspect the modified and relevant source/test files in the workspace and audit them rigorously against EVERY requirement in the Spec, EVERY architectural decision in the ADR, and CODING-STANDARDS.md when present. " +
+        "Inspect the modified and relevant source/test files in the workspace and audit them rigorously against EVERY requirement in the Spec, EVERY architectural decision in the ADR when present, and CODING-STANDARDS.md when present. " +
         "Mark as severity=\"blocking\" ONLY objective, material defects: " +
         "(1) stubs, placeholders, dummy/hardcoded fake implementations, NotImplementedException, or TODOs pretending to complete a requirement; " +
         "(2) missing or unimplemented Spec requirements or violated ADR boundaries; " +

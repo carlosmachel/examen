@@ -108,6 +108,8 @@ public static class CliArgumentParser
         "stat",
         "merge",
         "return-to-spec",
+        "discard-worktree",
+        "no-adr",
         "force",
         "help",
         "json",

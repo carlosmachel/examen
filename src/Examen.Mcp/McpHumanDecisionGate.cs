@@ -18,7 +18,7 @@ internal sealed record HumanDecision(
     WorkItemDecisionBaseline? Baseline,
     string ToolName);
 
-// Single entry point of the six HITL tools: confirm with the human first, then hand out an application service
+// Single entry point of the seven HITL tools: confirm with the human first, then hand out an application service
 // whose store re-validates the work item against what the human saw and records the confirmation method.
 internal sealed class McpHumanDecisionGate
 {

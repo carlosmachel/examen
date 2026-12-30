@@ -9,8 +9,8 @@ namespace Examen.Mcp.Tools;
 public sealed record ExamenSpecArtifacts(
     [property: Description("Workspace-relative path to the Spec markdown file (for example, 'docs/specs/wi-001.md').")]
     string SpecPath,
-    [property: Description("Workspace-relative path to the ADR markdown file (for example, 'docs/adr/wi-001.md').")]
-    string AdrPath);
+    [property: Description("Optional workspace-relative path to a durable ADR markdown file (for example, 'docs/adr/wi-001.md').")]
+    string? AdrPath = null);
 
 public sealed record ExamenInitToolOptions(
     [property: Description("Optional verification targets in '<stack>:<relativeDir>[:<label>]' format (defaults to ['dotnet:.']).")]
@@ -233,6 +233,20 @@ internal static class ExamenMcpJson
             actor = confirmation.AuditedActor,
             hitlConfirmation = confirmation.Method,
             rolledBackBranch = outcome.RolledBackBranch
+        };
+
+    public static object CreateReopenSpecPayload(
+        ReopenSpecWorkItemOutcome outcome,
+        HumanConfirmation confirmation) =>
+        new
+        {
+            workItemId = outcome.WorkItem.Id,
+            state = outcome.WorkItem.State,
+            actor = confirmation.AuditedActor,
+            hitlConfirmation = confirmation.Method,
+            discardedBranch = outcome.DiscardedBranch,
+            specPath = outcome.WorkItem.SpecPath,
+            adrPath = outcome.WorkItem.AdrPath
         };
 
     public static object CreateSmokeTestPayload(SmokeTestOutcome outcome, HumanConfirmation confirmation) =>

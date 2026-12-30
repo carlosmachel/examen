@@ -308,7 +308,7 @@ public sealed class ExamenMcpTools
     }
 
     [McpServerTool(Name = "examen_reject", Destructive = true, ReadOnly = false, OpenWorld = false)]
-    [Description("Terminal human rejection (moves work item to Rejected and performs zero-residue cleanup of any active worktree and examen/<id> branch). " + HumanConfirmationNote)]
+    [Description("Terminal human rejection from any rejectable state (moves work item to Rejected and performs zero-residue cleanup of any active worktree and examen/<id> branch). " + HumanConfirmationNote)]
     public Task<string> RejectAsync(
         [Description("Absolute path to the Control Plane state directory.")] string stateDir,
         [Description("Work item identifier to reject.")] string workItemId,
@@ -328,6 +328,31 @@ public sealed class ExamenMcpTools
                 .ConfigureAwait(false);
 
             return ExamenMcpJson.Serialize(ExamenMcpJson.CreateRejectPayload(outcome, decision.Confirmation));
+        });
+    }
+
+    [McpServerTool(Name = "examen_reopen_spec", Destructive = true, ReadOnly = false, OpenWorld = false)]
+    [Description("Human decision: returns an autonomous work item to AwaitingSpecApproval, resets its failed-attempt counter, revokes Spec approval, and optionally discards its active worktree while preserving source Spec/ADR files. " + HumanConfirmationNote)]
+    public Task<string> ReopenSpecAsync(
+        [Description("Absolute path to the Control Plane state directory.")] string stateDir,
+        [Description("Work item identifier in Implementing, Verifying, or Reviewing.")] string workItemId,
+        [Description("Human reason for returning the work item to Spec approval.")] string reason,
+        [Description("When true, deletes the active worktree and examen/<id> branch but keeps source Spec/ADR files.")] bool discardWorktree = false,
+        [Description(FlagActorDescription)] string? actor = null,
+        [Description(FlagConfirmedDescription)] bool humanApprovalConfirmed = false,
+        CancellationToken cancellationToken = default)
+    {
+        return McpHitlGuard.ExecuteSafelyAsync(async () =>
+        {
+            var call = new HitlToolCall(_server, stateDir, workItemId, "examen_reopen_spec", new(actor, humanApprovalConfirmed));
+            var decision = await _decisionGate
+                .ConfirmAsync(call, item => HitlDecisionMessages.ReopenSpec(item, reason, discardWorktree), cancellationToken)
+                .ConfigureAwait(false);
+            var outcome = await _decisionGate.CreateAuditedService(decision)
+                .ReopenSpecAsync(stateDir, workItemId, reason, discardWorktree, decision.Confirmation.AuditedActor, cancellationToken)
+                .ConfigureAwait(false);
+
+            return ExamenMcpJson.Serialize(ExamenMcpJson.CreateReopenSpecPayload(outcome, decision.Confirmation));
         });
     }
 }

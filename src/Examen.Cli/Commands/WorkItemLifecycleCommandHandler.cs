@@ -23,7 +23,7 @@ internal static class WorkItemLifecycleCommandHandler
             WorkItemId = command.GetRequiredOption("id"),
             Title = command.GetRequiredOption("title"),
             SpecPath = command.GetRequiredOption("spec"),
-            AdrPath = command.GetRequiredOption("adr"),
+            AdrPath = command.GetOptionalOption("adr"),
             RawTargets = command.GetOptionValues("target"),
             MaxAttempts = command.GetOptionalPositiveInt("max-attempts") ?? WorkItemContext.DefaultMaxAttempts,
             Actor = command.GetOptionalOption("actor") ?? "human"
@@ -180,6 +180,39 @@ internal static class WorkItemLifecycleCommandHandler
             await context.Stdout.WriteLineAsync(
                 $"  Rolled back isolated worktree and deleted branch '{outcome.RolledBackBranch}'.")
                 .ConfigureAwait(false);
+        }
+
+        return CliExitCodes.Success;
+    }
+
+    public static async Task<int> ExecuteReopenSpecAsync(
+        ParsedCommand command,
+        CliCommandContext context,
+        CancellationToken cancellationToken)
+    {
+        command.EnsureOnlyAllowed(
+            ["workspace", "state-dir", "id", "reason", "actor"],
+            ["discard-worktree"]);
+
+        var outcome = await AppService.ReopenSpecAsync(
+            CliCommandSupport.ResolveStateDir(command, context),
+            command.GetRequiredOption("id"),
+            command.GetRequiredOption("reason"),
+            command.HasFlag("discard-worktree"),
+            command.GetOptionalOption("actor") ?? "human",
+            cancellationToken).ConfigureAwait(false);
+
+        await context.Stdout.WriteLineAsync(
+            $"Reopened spec for '{outcome.WorkItem.Id}'. New state: '{outcome.WorkItem.State}'.").ConfigureAwait(false);
+        if (outcome.DiscardedBranch is not null)
+        {
+            await context.Stdout.WriteLineAsync(
+                $"  Discarded isolated worktree and deleted branch '{outcome.DiscardedBranch}'. Source Spec/ADR files were preserved.")
+                .ConfigureAwait(false);
+        }
+        else if (outcome.WorkItem.WorkspaceIsolation is { IsActive: true })
+        {
+            await context.Stdout.WriteLineAsync("  Preserved the active isolated worktree and branch.").ConfigureAwait(false);
         }
 
         return CliExitCodes.Success;

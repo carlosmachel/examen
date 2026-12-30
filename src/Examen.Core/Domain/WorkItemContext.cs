@@ -18,7 +18,7 @@ public sealed class WorkItemContext
         FailedAttemptCount = snapshot.FailedAttemptCount;
         MaxAttempts = snapshot.MaxAttempts;
         SpecPath = snapshot.SpecPath;
-        AdrPath = snapshot.AdrPath;
+        AdrPath = string.IsNullOrWhiteSpace(snapshot.AdrPath) ? null : snapshot.AdrPath.Trim();
         IsSpecApproved = snapshot.IsSpecApproved;
         LastFailureReason = snapshot.LastFailureReason;
         Evidence = snapshot.Evidence;
@@ -60,6 +60,15 @@ public sealed class WorkItemContext
     public bool CanRunAutonomousStep => State is WorkItemState.Implementing
         or WorkItemState.Verifying
         or WorkItemState.Reviewing;
+
+    public bool CanReopenSpec => CanRunAutonomousStep;
+
+    public bool CanReject => State is WorkItemState.AwaitingSpecApproval
+        or WorkItemState.Implementing
+        or WorkItemState.Verifying
+        or WorkItemState.Reviewing
+        or WorkItemState.EscalatedToHuman
+        or WorkItemState.AwaitingAcceptance;
 
     public static WorkItemContext Create(
         string id,
@@ -251,7 +260,7 @@ public sealed class WorkItemContext
 
     public void SubmitForSpecApproval(
         string specPath,
-        string adrPath,
+        string? adrPath = null,
         string actor = "human",
         DateTimeOffset? occurredAtUtc = null)
     {
@@ -262,18 +271,42 @@ public sealed class WorkItemContext
             throw new ArgumentException("Spec path is required before submitting for approval.", nameof(specPath));
         }
 
-        if (string.IsNullOrWhiteSpace(adrPath))
-        {
-            throw new ArgumentException("ADR path is required before submitting for approval.", nameof(adrPath));
-        }
-
         SpecPath = specPath.Trim();
-        AdrPath = adrPath.Trim();
+        AdrPath = string.IsNullOrWhiteSpace(adrPath) ? null : adrPath.Trim();
         IsSpecApproved = false;
 
         TransitionTo(
             WorkItemState.AwaitingSpecApproval,
-            $"Submitted spec ({SpecPath}) and ADR ({AdrPath}) for HITL 1 approval.",
+            AdrPath is null
+                ? $"Submitted Spec '{SpecPath}' for HITL 1 approval."
+                : $"Submitted Spec '{SpecPath}' and ADR '{AdrPath}' for HITL 1 approval.",
+            actor,
+            occurredAtUtc);
+    }
+
+    public void ReopenSpec(
+        string reason,
+        string actor = "human",
+        DateTimeOffset? occurredAtUtc = null)
+    {
+        if (!CanReopenSpec)
+        {
+            throw new InvalidStateTransitionException(
+                State,
+                $"Cannot reopen spec from state '{State}'. Reopening is only valid during autonomous execution.",
+                WorkItemState.AwaitingSpecApproval);
+        }
+
+        EnsureNonEmpty(reason, nameof(reason));
+        var trimmedReason = reason.Trim();
+        FailedAttemptCount = 0;
+        IsSpecApproved = false;
+        Evidence = null;
+        LastFailureReason = trimmedReason;
+
+        TransitionTo(
+            WorkItemState.AwaitingSpecApproval,
+            $"Human reopened spec from '{State}': {trimmedReason}",
             actor,
             occurredAtUtc);
     }
@@ -298,11 +331,11 @@ public sealed class WorkItemContext
     {
         EnsureState(WorkItemState.AwaitingSpecApproval, WorkItemState.Implementing);
 
-        if (string.IsNullOrWhiteSpace(SpecPath) || string.IsNullOrWhiteSpace(AdrPath))
+        if (string.IsNullOrWhiteSpace(SpecPath))
         {
             throw new InvalidStateTransitionException(
                 State,
-                "Cannot approve spec without both SpecPath and AdrPath defined.",
+                "Cannot approve spec without SpecPath defined.",
                 WorkItemState.Implementing);
         }
 
@@ -311,7 +344,9 @@ public sealed class WorkItemContext
 
         TransitionTo(
             WorkItemState.Implementing,
-            "HITL 1 approved spec and ADR; starting autonomous implementation loop.",
+            AdrPath is null
+                ? "HITL 1 approved Spec; starting autonomous implementation loop."
+                : "HITL 1 approved Spec and ADR; starting autonomous implementation loop.",
             actor,
             occurredAtUtc);
     }
@@ -487,13 +522,11 @@ public sealed class WorkItemContext
         string actor = "human",
         DateTimeOffset? occurredAtUtc = null)
     {
-        if (State is not (WorkItemState.AwaitingSpecApproval
-            or WorkItemState.EscalatedToHuman
-            or WorkItemState.AwaitingAcceptance))
+        if (!CanReject)
         {
             throw new InvalidStateTransitionException(
                 State,
-                $"Cannot reject work item from state '{State}'. Rejection is only valid at human decision points.",
+                $"Cannot reject work item from state '{State}'.",
                 WorkItemState.Rejected);
         }
 
