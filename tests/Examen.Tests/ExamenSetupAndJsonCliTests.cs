@@ -228,6 +228,118 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(workspace, ".claude")));
     }
 
+    [Theory]
+    [InlineData("Demo.csproj", null, "dotnet", "bin/", "obj/")]
+    [InlineData("requirements.txt", null, "python", "__pycache__/", ".venv/")]
+    [InlineData("package.json", null, "node", "node_modules/", null)]
+    [InlineData("Cargo.toml", null, "rust", "target/", null)]
+    [InlineData("go.mod", null, "go", null, null)]
+    [InlineData("README.md", null, "unknown", null, null)]
+    public async Task Setup_GreenfieldGitIgnoreIncludesStackEntriesWithoutIgnoringAgentAssets(
+        string markerFile,
+        string? explicitStack,
+        string expectedStack,
+        string? firstStackEntry,
+        string? secondStackEntry)
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, $"ignore-{Guid.NewGuid():N}")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(workspace, markerFile), "marker\n");
+        var service = new ProjectSetupService(
+            _ => null,
+            defaultStateBaseOverride: Path.Combine(_tempRoot, "state-home"));
+
+        var outcome = await service.SetupAsync(new ProjectSetupRequest
+        {
+            WorkspacePath = workspace,
+            AgentTargets = ["all"],
+            ExplicitStack = explicitStack
+        });
+
+        Assert.Equal(expectedStack, outcome.DetectedStack);
+        var lines = (await File.ReadAllLinesAsync(Path.Combine(workspace, ".gitignore")))
+            .Where(static line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+        Assert.Contains(".env", lines);
+        Assert.Contains(".env.local", lines);
+        Assert.Contains(".examen.local.json", lines);
+        Assert.DoesNotContain(".agents/", lines);
+        Assert.DoesNotContain(".claude/", lines);
+        if (firstStackEntry is not null)
+        {
+            Assert.Contains(firstStackEntry, lines);
+        }
+
+        if (secondStackEntry is not null)
+        {
+            Assert.Contains(secondStackEntry, lines);
+        }
+
+        if (expectedStack is "go" or "unknown")
+        {
+            Assert.Equal(
+                [".env", ".env.local", ".examen.local.json"],
+                lines.OrderBy(static line => line, StringComparer.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Setup_GreenfieldGitIgnorePreservesExistingEntriesAndDoesNotDuplicateStackEntries()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "ignore-idempotent")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(workspace, "package.json"), "{}\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(workspace, ".gitignore"),
+            ".env\nnode_modules/\ncustom-entry\n");
+        var service = new ProjectSetupService(
+            _ => null,
+            defaultStateBaseOverride: Path.Combine(_tempRoot, "state-home"));
+
+        await service.SetupAsync(new ProjectSetupRequest { WorkspacePath = workspace, AgentTargets = ["agy"] });
+
+        var lines = await File.ReadAllLinesAsync(Path.Combine(workspace, ".gitignore"));
+        Assert.Equal(1, lines.Count(static line => line == "node_modules/"));
+        Assert.Equal(1, lines.Count(static line => line == ".env"));
+        Assert.Contains("custom-entry", lines);
+        Assert.Contains(".env.local", lines);
+        Assert.Contains(".examen.local.json", lines);
+        Assert.DoesNotContain(".agents/", lines);
+        Assert.DoesNotContain(".claude/", lines);
+    }
+
+    [Fact]
+    public async Task Setup_UsesDisjointExamenStateDirWhenDefaultHomeBasedStateWouldCollide()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "sandbox-setup")).FullName;
+        var configuredStateDir = Path.Combine(_tempRoot, "external-state");
+        string? ReadEnvironment(string name) =>
+            name == WorkspaceDefaultsResolver.StateDirEnvVar ? configuredStateDir : null;
+        var service = new ProjectSetupService(
+            ReadEnvironment,
+            defaultStateBaseOverride: workspace);
+
+        var outcome = await service.SetupAsync(new ProjectSetupRequest { WorkspacePath = workspace, AgentTargets = ["agy"] });
+
+        Assert.Equal(Path.GetFullPath(configuredStateDir), outcome.DefaultStateDir);
+    }
+
+    [Fact]
+    public async Task Setup_DefaultStateCollisionExplainsSandboxAndOverride()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "sandbox-collision")).FullName;
+        var service = new ProjectSetupService(_ => null, defaultStateBaseOverride: workspace);
+
+        var exception = await Assert.ThrowsAsync<ControlDataPlaneViolationException>(
+            () => service.SetupAsync(new ProjectSetupRequest { WorkspacePath = workspace }));
+
+        Assert.Contains("must not be inside Data Plane", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("user home/profile directory", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("sandbox", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("HOME", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("--state-dir <dir>", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("EXAMEN_STATE_DIR", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("outside the workspace", exception.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Setup_StackDetectionRejectsMarkerSymlinkOutsideWorkspace()
     {

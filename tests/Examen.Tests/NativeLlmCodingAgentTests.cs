@@ -37,6 +37,15 @@ public sealed class NativeLlmCodingAgentTests : IDisposable
     }
 
     [Fact]
+    public void NativeCodingAgentOptions_UsesFieldValidatedDefaults()
+    {
+        var options = new NativeCodingAgentOptions();
+
+        Assert.Equal(25, options.MaxIterationsPerRequest);
+        Assert.Equal(TimeSpan.FromMinutes(5), options.ExecutionTimeout);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_RunsToolCallWorkflow_UpdatesFiles_AndReturnsStructuredResult()
     {
         Directory.CreateDirectory(Path.Combine(_workspaceRoot, "src"));

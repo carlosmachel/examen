@@ -9,6 +9,8 @@ public static class WorkspaceDefaultsResolver
     public const string StateDirEnvVar = "EXAMEN_STATE_DIR";
 
     private const int MaxRepoSlugLength = 48;
+    private const string DefaultStateDirCollisionHint =
+        "The default state directory is derived from the user home/profile directory; an agent sandbox may redirect HOME inside the workspace. Pass '--state-dir <dir>' or set EXAMEN_STATE_DIR to a directory outside the workspace.";
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux()
         ? StringComparison.Ordinal
@@ -97,10 +99,14 @@ public static class WorkspaceDefaultsResolver
     {
         var env = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         var workspace = ResolveWorkspacePath(explicitWorkspace, workingDirectory, env);
-        var stateDir = FirstNonWhiteSpace(explicitStateDir, env(StateDirEnvVar))
-            ?? ComputeDefaultStateDir(workspace, defaultStateBaseOverride);
+        var configuredStateDir = FirstNonWhiteSpace(explicitStateDir, env(StateDirEnvVar));
+        if (configuredStateDir is null)
+        {
+            var defaultStateDir = ComputeDefaultStateDir(workspace, defaultStateBaseOverride);
+            return ValidateDefaultStatePlanes(workspace, defaultStateDir, requireExistingWorkspace: false);
+        }
 
-        return ControlDataPlaneGuard.ValidateAndResolve(workspace, stateDir);
+        return ControlDataPlaneGuard.ValidateAndResolve(workspace, configuredStateDir);
     }
 
     public static ControlDataPlanePaths ResolveExistingWorkspacePlanes(
@@ -112,10 +118,14 @@ public static class WorkspaceDefaultsResolver
     {
         var env = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         var workspace = ResolveWorkspacePath(explicitWorkspace, workingDirectory, env);
-        var stateDir = FirstNonWhiteSpace(explicitStateDir, env(StateDirEnvVar))
-            ?? ComputeDefaultStateDir(workspace, defaultStateBaseOverride);
+        var configuredStateDir = FirstNonWhiteSpace(explicitStateDir, env(StateDirEnvVar));
+        if (configuredStateDir is null)
+        {
+            var defaultStateDir = ComputeDefaultStateDir(workspace, defaultStateBaseOverride);
+            return ValidateDefaultStatePlanes(workspace, defaultStateDir, requireExistingWorkspace: true);
+        }
 
-        return ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(workspace, stateDir);
+        return ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(workspace, configuredStateDir);
     }
 
     public static string ResolveStateDir(
@@ -148,7 +158,24 @@ public static class WorkspaceDefaultsResolver
         }
 
         var defaultStateDir = ComputeDefaultStateDir(workspace, defaultStateBaseOverride);
-        return ControlDataPlaneGuard.ValidateAndResolve(workspace, defaultStateDir).StateRoot;
+        return ValidateDefaultStatePlanes(workspace, defaultStateDir, requireExistingWorkspace: false).StateRoot;
+    }
+
+    private static ControlDataPlanePaths ValidateDefaultStatePlanes(
+        string workspace,
+        string defaultStateDir,
+        bool requireExistingWorkspace)
+    {
+        try
+        {
+            return requireExistingWorkspace
+                ? ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(workspace, defaultStateDir)
+                : ControlDataPlaneGuard.ValidateAndResolve(workspace, defaultStateDir);
+        }
+        catch (ControlDataPlaneViolationException ex)
+        {
+            throw new ControlDataPlaneViolationException($"{ex.Message} {DefaultStateDirCollisionHint}");
+        }
     }
 
     private static string? FirstNonWhiteSpace(params string?[] candidates) =>

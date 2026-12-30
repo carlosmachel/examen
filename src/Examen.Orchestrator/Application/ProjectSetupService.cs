@@ -56,8 +56,12 @@ public sealed class ProjectSetupService
             detectedStack,
             _getEnvironmentVariable);
 
-        var defaultStateDir = WorkspaceDefaultsResolver.ComputeDefaultStateDir(workspaceRoot, _defaultStateBaseOverride);
-        _ = ControlDataPlaneGuard.ValidateAndResolve(workspaceRoot, defaultStateDir);
+        var defaultStateDir = WorkspaceDefaultsResolver.ResolveStateDir(
+            explicitStateDir: null,
+            explicitWorkspace: workspaceRoot,
+            workingDirectory: workspaceRoot,
+            getEnvironmentVariable: _getEnvironmentVariable,
+            defaultStateBaseOverride: _defaultStateBaseOverride);
 
         var createdFiles = new List<string>();
         var updatedFiles = new List<string>();
@@ -70,6 +74,7 @@ public sealed class ProjectSetupService
             workspaceGuard,
             createdFiles,
             updatedFiles,
+            detectedStack,
             cancellationToken).ConfigureAwait(false);
 
         WritePortableAgentFiles(
@@ -123,6 +128,7 @@ public sealed class ProjectSetupService
         SafePathGuard workspaceGuard,
         List<string> createdFiles,
         List<string> updatedFiles,
+        string detectedStack,
         CancellationToken cancellationToken)
     {
         var gitState = await _gitBootstrapper.InspectAsync(workspaceRoot, cancellationToken).ConfigureAwait(false);
@@ -139,7 +145,7 @@ public sealed class ProjectSetupService
         }
 
         var bootstrapCommitFiles = new List<string>(2);
-        EnsureBootstrapGitIgnore(workspaceGuard, createdFiles, updatedFiles, bootstrapCommitFiles);
+        EnsureBootstrapGitIgnore(workspaceGuard, createdFiles, updatedFiles, bootstrapCommitFiles, detectedStack);
         EnsureBootstrapReadme(workspaceRoot, workspaceGuard, createdFiles, bootstrapCommitFiles);
 
         var initialCommitCreatedBySetup = await _gitBootstrapper
@@ -153,7 +159,8 @@ public sealed class ProjectSetupService
         SafePathGuard workspaceGuard,
         List<string> createdFiles,
         List<string> updatedFiles,
-        List<string> bootstrapCommitFiles)
+        List<string> bootstrapCommitFiles,
+        string detectedStack)
     {
         var gitIgnorePath = workspaceGuard.ResolvePath(".gitignore");
         var existed = File.Exists(gitIgnorePath);
@@ -162,7 +169,10 @@ public sealed class ProjectSetupService
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.Ordinal);
 
-        var missingEntries = LocalSecretIgnoreEntries
+        var requiredEntries = LocalSecretIgnoreEntries
+            .Concat(GetStackIgnoreEntries(detectedStack))
+            .ToArray();
+        var missingEntries = requiredEntries
             .Where(entry => !existingLines.Contains(entry))
             .ToArray();
 
@@ -192,6 +202,16 @@ public sealed class ProjectSetupService
 
         bootstrapCommitFiles.Add(".gitignore");
     }
+
+    private static string[] GetStackIgnoreEntries(string detectedStack) =>
+        detectedStack switch
+        {
+            "dotnet" => ["bin/", "obj/"],
+            "python" => ["__pycache__/", ".venv/"],
+            "node" => ["node_modules/"],
+            "rust" => ["target/"],
+            _ => []
+        };
 
     private static void EnsureBootstrapReadme(
         string workspaceRoot,

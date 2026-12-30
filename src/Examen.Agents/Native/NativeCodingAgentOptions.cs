@@ -4,6 +4,9 @@ namespace Examen.Agents.Native;
 
 public sealed record NativeCodingAgentOptions
 {
+    public const int DefaultMaxIterationsPerRequest = 25;
+    public static readonly TimeSpan DefaultExecutionTimeout = TimeSpan.FromMinutes(5);
+
     public const string DefaultSystemInstructions =
         "You are a disciplined software engineering coding agent operating inside a strictly confined workspace. " +
         "Use only the provided file tools (list_files, read_file, write_file, edit_file, delete_file) to inspect and modify files. " +
@@ -17,7 +20,7 @@ public sealed record NativeCodingAgentOptions
     private string _systemInstructions = DefaultSystemInstructions;
 
     public NativeCodingAgentOptions(
-        int maxIterationsPerRequest = 12,
+        int maxIterationsPerRequest = DefaultMaxIterationsPerRequest,
         TimeSpan? executionTimeout = null,
         int maxListEntries = 200,
         int maxReadLines = 250,
@@ -32,7 +35,7 @@ public sealed record NativeCodingAgentOptions
                 "MaxIterationsPerRequest must be at least 1.");
         }
 
-        var timeout = executionTimeout ?? TimeSpan.FromMinutes(3);
+        var timeout = executionTimeout ?? DefaultExecutionTimeout;
         if (timeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(
