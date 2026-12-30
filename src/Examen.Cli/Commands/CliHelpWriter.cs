@@ -12,9 +12,9 @@ internal static class CliHelpWriter
         stdout.WriteLine("Commands:");
         stdout.WriteLine("  setup           [--workspace <dir>] [--agent agy|claude|opencode|github-copilot|all]... [--stack dotnet|python|go|rust|node] [--with-mcp] [--force] [--json]");
         stdout.WriteLine("                  --agent is repeatable; defaults to all built-in profiles. Use '--agent all' alone.");
-        stdout.WriteLine("  grill           [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
+        stdout.WriteLine("  grill           [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel> | --no-adr] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
         stdout.WriteLine("  revise-spec     [--workspace <dir>] [--state-dir <dir>] --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
-        stdout.WriteLine("  init            [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --spec <rel> --adr <rel> [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
+        stdout.WriteLine("  init            [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --spec <rel> [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
         stdout.WriteLine("  approve-spec    [--workspace <dir>] [--state-dir <dir>] --id <id> [--actor <name>]");
         stdout.WriteLine("  run             [--workspace <dir>] [--state-dir <dir>] --id <id> [--stub] [--skip-review] [--no-worktree] [--protect-path <pattern>]... [--allow-protected-paths] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
         stdout.WriteLine("  status          [--workspace <dir>] [--state-dir <dir>] --id <id> [--json]");
@@ -22,6 +22,7 @@ internal static class CliHelpWriter
         stdout.WriteLine("  accept          [--workspace <dir>] [--state-dir <dir>] --id <id> [--merge] [--actor <name>]");
         stdout.WriteLine("  request-changes [--workspace <dir>] [--state-dir <dir>] --id <id> --feedback <msg> [--actor <name>]");
         stdout.WriteLine("  resume          [--workspace <dir>] [--state-dir <dir>] --id <id> --guidance <msg> [--return-to-spec] [--actor <name>]");
+        stdout.WriteLine("  reopen-spec     [--workspace <dir>] [--state-dir <dir>] --id <id> --reason <msg> [--discard-worktree] [--actor <name>]");
         stdout.WriteLine("  reject          [--workspace <dir>] [--state-dir <dir>] --id <id> --reason <msg> [--actor <name>]");
         stdout.WriteLine("  mcp             Start the MCP stdio server (pure JSON-RPC on stdout; logs on stderr)");
         stdout.WriteLine("  --version, -v   Print version and exit");

@@ -167,6 +167,7 @@ public sealed class ExamenCliApp
             "accept" => WorkItemLifecycleCommandHandler.ExecuteAcceptAsync(command, context, cancellationToken),
             "request-changes" => WorkItemLifecycleCommandHandler.ExecuteRequestChangesAsync(command, context, cancellationToken),
             "resume" => WorkItemLifecycleCommandHandler.ExecuteResumeAsync(command, context, cancellationToken),
+            "reopen-spec" => WorkItemLifecycleCommandHandler.ExecuteReopenSpecAsync(command, context, cancellationToken),
             "reject" => WorkItemLifecycleCommandHandler.ExecuteRejectAsync(command, context, cancellationToken),
             _ => throw new CliUsageException($"Unknown command '{command.Name}'. Run with '--help' for usage.")
         };

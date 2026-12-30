@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Examen.Core.Domain;
 using Examen.Infrastructure.Persistence;
 using Examen.Infrastructure.Security;
@@ -108,5 +110,37 @@ public sealed class SafePathGuardAndPersistenceTests : IDisposable
         Assert.NotNull(loaded);
         Assert.Equal(1, loaded.FailedAttemptCount);
         Assert.Equal(WorkItemState.Implementing, loaded.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JsonFileWorkItemStore_LoadsLegacySnapshotWithOrWithoutAdrPathAndApproves(bool includeAdrPath)
+    {
+        var id = includeAdrPath ? "WI-LEGACY-ADR" : "WI-LEGACY-SPEC";
+        var store = new JsonFileWorkItemStore(_tempRoot);
+        var item = WorkItemContext.Create(id, "Legacy optional ADR");
+        item.SubmitForSpecApproval(
+            "docs/specs/legacy.md",
+            includeAdrPath ? "docs/adr/legacy.md" : null);
+        await store.SaveAsync(item);
+
+        var snapshotPath = Path.Combine(_tempRoot, $"{id}.json");
+        var snapshot = JsonNode.Parse(await File.ReadAllTextAsync(snapshotPath))!.AsObject();
+        if (!includeAdrPath)
+        {
+            snapshot.Remove("adrPath");
+        }
+
+        var rawSnapshot = snapshot.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        await File.WriteAllTextAsync(snapshotPath, rawSnapshot);
+
+        var loaded = await store.LoadAsync(id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(includeAdrPath ? "docs/adr/legacy.md" : null, loaded.AdrPath);
+        loaded.ApproveSpec("legacy-test");
+        Assert.Equal(WorkItemState.Implementing, loaded.State);
+        Assert.Equal(rawSnapshot, await File.ReadAllTextAsync(snapshotPath));
     }
 }

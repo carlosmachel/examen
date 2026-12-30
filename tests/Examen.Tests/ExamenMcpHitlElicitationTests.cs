@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Examen.Core.Domain;
+using Examen.Infrastructure.Git;
 using Examen.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
@@ -17,6 +19,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
     private const string RequestChanges = "examen_request_changes";
     private const string Resume = "examen_resume";
     private const string SmokeTest = "examen_smoke_test";
+    private const string ReopenSpec = "examen_reopen_spec";
 
     private const string WorkItemId = "WI-HITL";
     private const string FormActor = "Ana Human";
@@ -25,7 +28,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
     private const string Guidance = "Split the change into smaller steps";
     private const string RejectReason = "Out of scope for this release";
 
-    private static readonly string[] AllTools = [ApproveSpec, Accept, Reject, RequestChanges, Resume, SmokeTest];
+    private static readonly string[] AllTools = [ApproveSpec, Accept, Reject, RequestChanges, Resume, SmokeTest, ReopenSpec];
     private static readonly string[] Eras = [McpProtocolEras.Legacy, McpProtocolEras.Mrtr];
 
     private readonly string _tempRoot;
@@ -69,6 +72,20 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
     {
         var data = new TheoryData<string, string>();
         foreach (var tool in AllTools)
+        {
+            foreach (var era in Eras)
+            {
+                data.Add(tool, era);
+            }
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string, string> AutonomousHumanDecisionsByEra()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var tool in new[] { Reject, ReopenSpec })
         {
             foreach (var era in Eras)
             {
@@ -325,6 +342,26 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         var message = Assert.Single(session.Elicitations).Message;
         Assert.Contains("Transition: EscalatedToHuman -> AwaitingSpecApproval", message, StringComparison.Ordinal);
         Assert.Contains("revokes the spec approval", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConfirmationForm_ApproveSpecOnlyMessage_DoesNotRequireOrRenderAnAdr()
+    {
+        var item = WorkItemContext.Create(WorkItemId, "Spec-only approval");
+        item.SubmitForSpecApproval("docs/spec.md");
+        await _seeder.Store.SaveAsync(item);
+        var before = await CaptureAsync(WorkItemId);
+        await using var session = await HitlRpcSession.StartAsync(
+            new HitlClientProfile(McpProtocolEras.Legacy, ElicitationSupport.Form, HitlAnswers.Decline()));
+
+        var result = await session.Client.CallToolAsync(ApproveSpec, ToolArguments(ApproveSpec));
+
+        Assert.True(result.IsError);
+        var message = Assert.Single(session.Elicitations).Message;
+        Assert.Contains("Transition: AwaitingSpecApproval -> Implementing", message, StringComparison.Ordinal);
+        Assert.Contains("no ADR is required", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ADR 'null'", message, StringComparison.Ordinal);
+        await AssertFsmUnchangedAsync(before);
     }
 
     [Theory]
@@ -612,6 +649,67 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         Assert.Equal(WorkItemState.EscalatedToHuman, (await _seeder.LoadAsync(escalatedId)).State);
     }
 
+    [Theory]
+    [MemberData(nameof(AutonomousHumanDecisionsByEra))]
+    public async Task ReopenSpecAndRejectAutonomousStates_AreHumanGated(string tool, string era)
+    {
+        var item = await SeedImplementingForHumanDecisionAsync($"WI-AUTO-{tool}", tool == ReopenSpec);
+        var before = await CaptureAsync(item.Id);
+        await using var session = await HitlRpcSession.StartAsync(
+            new HitlClientProfile(era, ElicitationSupport.Form, HitlAnswers.Approve(FormActor)));
+
+        var result = await session.Client.CallToolAsync(tool, ToolArguments(tool, workItemId: item.Id));
+
+        Assert.False(result.IsError ?? false, ErrorText(result));
+        Assert.Single(session.Elicitations);
+        var after = await _seeder.LoadAsync(item.Id);
+        Assert.Equal(
+            tool == ReopenSpec ? WorkItemState.AwaitingSpecApproval : WorkItemState.Rejected,
+            after.State);
+        Assert.Equal(before.Item.TransitionHistory.Count + 1, after.TransitionHistory.Count);
+        Assert.Equal($"mcp:{FormActor}", after.TransitionHistory[^1].Actor);
+    }
+
+    [Fact]
+    public async Task ReopenSpec_DiscardWorktreeForm_ConfirmsSourcePreservationAndReturnsDiscardedBranch()
+    {
+        InitializeGitRepository(_repoRoot);
+        var specPath = Path.Combine(_repoRoot, "docs", "spec.md");
+        var adrPath = Path.Combine(_repoRoot, "docs", "adr.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        await File.WriteAllTextAsync(specPath, "# Source Spec\n");
+        await File.WriteAllTextAsync(adrPath, "# Source ADR\n");
+
+        var item = WorkItemContext.Create(WorkItemId, "Discard MCP worktree");
+        item.SubmitForSpecApproval("docs/spec.md", "docs/adr.md", "mcp:seed");
+        item.ApproveSpec("mcp:seed");
+        item.BeginVerification("seed");
+        item.RecordVerificationFailure("needs revised spec", "seed");
+        var manager = new GitWorktreeManager();
+        var isolation = await manager.PrepareAsync(_repoRoot, Path.Combine(_stateDir, "worktrees"), item);
+        item.AttachWorkspaceIsolation(isolation);
+        await _seeder.Store.SaveAsync(item);
+
+        await using var session = await HitlRpcSession.StartAsync(
+            new HitlClientProfile(McpProtocolEras.Legacy, ElicitationSupport.Form, HitlAnswers.Approve(FormActor)));
+        var args = ToolArguments(ReopenSpec, workItemId: WorkItemId);
+        args["discardWorktree"] = true;
+
+        var result = await session.Client.CallToolAsync(ReopenSpec, args);
+
+        Assert.False(result.IsError ?? false, ErrorText(result));
+        var message = Assert.Single(session.Elicitations).Message;
+        Assert.Contains("DELETES active worktree", message, StringComparison.Ordinal);
+        Assert.Contains("Source Spec", message, StringComparison.Ordinal);
+        Assert.Contains("Source ADR", message, StringComparison.Ordinal);
+        using var payload = JsonDocument.Parse(ResultText(result));
+        Assert.Equal("examen/wi-hitl", payload.RootElement.GetProperty("discardedBranch").GetString());
+        Assert.False(Directory.Exists(isolation.WorktreePath));
+        Assert.Equal(string.Empty, RunGit(_repoRoot, "branch", "--list", isolation.BranchName).Trim());
+        Assert.Equal("# Source Spec\n", await File.ReadAllTextAsync(specPath));
+        Assert.Equal("# Source ADR\n", await File.ReadAllTextAsync(adrPath));
+    }
+
     // Regression: the 2025-11-25 spec defines a blank "elicitation": {} capability as form mode. It must keep
     // counting as form-capable even if the SDK stops normalizing {} into a non-null Form, so the capability is sent
     // as raw JSON instead of through ElicitationCapability.
@@ -705,6 +803,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         {
             ApproveSpec => await _seeder.SeedAwaitingSpecApprovalAsync(WorkItemId),
             Resume => await _seeder.SeedEscalatedAsync(WorkItemId),
+            ReopenSpec => await SeedImplementingForHumanDecisionAsync(WorkItemId, includeIsolation: true),
             SmokeTest => await _seeder.SeedAwaitingAcceptanceAsync(WorkItemId, ActiveIsolation()),
             _ => await _seeder.SeedAwaitingAcceptanceAsync(WorkItemId)
         };
@@ -718,8 +817,24 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         {
             ApproveSpec => await _seeder.SeedAwaitingSpecApprovalAsync(WorkItemId),
             Resume => await _seeder.SeedEscalatedAsync(WorkItemId),
+            ReopenSpec => await SeedImplementingForHumanDecisionAsync(WorkItemId, includeIsolation: true),
             _ => await _seeder.SeedAwaitingAcceptanceAsync(WorkItemId, ActiveIsolation())
         };
+    }
+
+    private async Task<WorkItemContext> SeedImplementingForHumanDecisionAsync(string id, bool includeIsolation)
+    {
+        var item = await _seeder.SeedAwaitingSpecApprovalAsync(id);
+        item.ApproveSpec("mcp:seed");
+        item.BeginVerification("seed");
+        item.RecordVerificationFailure("first attempt failed", "seed");
+        if (includeIsolation)
+        {
+            item.AttachWorkspaceIsolation(ActiveIsolation(id));
+        }
+
+        await _seeder.Store.SaveAsync(item);
+        return item;
     }
 
     private async Task<FsmSnapshot> CaptureAsync(string id) =>
@@ -754,8 +869,48 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         return await File.ReadAllTextAsync(_seeder.WorkItemFile(WorkItemId));
     }
 
-    private WorkspaceIsolationInfo ActiveIsolation() =>
-        new(_repoRoot, _worktreeDir, $"examen/{WorkItemId}", "0123456789abcdef", IsActive: true);
+    private WorkspaceIsolationInfo ActiveIsolation(string? id = null) =>
+        new(_repoRoot, _worktreeDir, $"examen/{id ?? WorkItemId}", "0123456789abcdef", IsActive: true);
+
+    private static void InitializeGitRepository(string repositoryRoot)
+    {
+        Directory.CreateDirectory(repositoryRoot);
+        File.WriteAllText(Path.Combine(repositoryRoot, "README.md"), "# MCP Git test\n");
+        RunGit(repositoryRoot, "init", "-b", "main");
+        RunGit(repositoryRoot, "add", "-A");
+        RunGit(repositoryRoot, "-c", "user.name=TestUser", "-c", "user.email=test@local", "commit", "-m", "Initial commit");
+    }
+
+    private static string RunGit(string workingDirectory, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Git in MCP test.");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {stderr}");
+        }
+
+        return stdout;
+    }
 
     private Dictionary<string, object?> ToolArguments(
         string tool,
@@ -774,6 +929,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
                 args["guidance"] = Guidance;
                 break;
             case Reject:
+            case ReopenSpec:
                 args["reason"] = RejectReason;
                 break;
             case Accept:
@@ -785,6 +941,11 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
                 break;
             default:
                 break;
+        }
+
+        if (tool == ReopenSpec)
+        {
+            args["discardWorktree"] = false;
         }
 
         if (actor is not null)
@@ -807,6 +968,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
         Reject => [WorkItemId, "Transition: AwaitingAcceptance -> Rejected", "DELETES worktree", _worktreeDir, $"examen/{WorkItemId}", RejectReason],
         RequestChanges => [WorkItemId, "Transition: AwaitingAcceptance -> Implementing", "RESETS the failed-attempt counter (1 -> 0)", Feedback],
         Resume => [WorkItemId, "Transition: EscalatedToHuman -> Implementing", "RESETS the failed-attempt counter (1 -> 0)", Guidance],
+        ReopenSpec => [WorkItemId, "Transition: Implementing -> AwaitingSpecApproval", "RESETS the failed-attempt counter (1 -> 0)", "revokes Spec approval", "preserves active worktree", _worktreeDir, "Source Spec", "Source ADR"],
         _ =>
         [
             WorkItemId,
@@ -821,6 +983,7 @@ public sealed class ExamenMcpHitlElicitationTests : IDisposable
     {
         Accept => WorkItemState.Accepted,
         Reject => WorkItemState.Rejected,
+        ReopenSpec => WorkItemState.AwaitingSpecApproval,
         _ => WorkItemState.Implementing
     };
 

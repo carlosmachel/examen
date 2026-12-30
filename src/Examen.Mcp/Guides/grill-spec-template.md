@@ -1,4 +1,6 @@
-# Examen Grill Spec & ADR Template
+# Examen Grill Spec & Optional ADR Template
+
+Every work item must have a Spec. An ADR is optional and should be included only when durable architectural decisions need recording.
 
 ## Spec Template (`docs/specs/<work-item-id>.md`)
 ```markdown
@@ -47,5 +49,6 @@ Key structural decisions, boundaries, and contracts.
 ## Grill Readiness Criteria
 - Repository files and existing standards were inspected before drafting.
 - All ambiguous requirements were resolved with short, single-question turns.
-- Spec and ADR paths stay strictly inside the target workspace (relative paths).
-- After writing both files, call `examen_init` and stop at HITL Checkpoint 1.
+- The Spec path stays strictly inside the target workspace (relative path); when an ADR is included, its path does too.
+- Keep generated ADRs durable: document architectural decisions, contracts, boundaries, and trade-offs, not brittle source line numbers or private implementation details.
+- After writing the Spec and optional ADR, call `examen_init` and stop at HITL Checkpoint 1. Ask for human confirmation before any human-decision action, including CLI `reopen-spec` and MCP `examen_reopen_spec`.

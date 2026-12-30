@@ -30,7 +30,7 @@ internal static class ProjectSetupTemplates
 
         Use bare `examen` commands from inside the repository root. Examen resolves `--workspace` by walking upward to `.git` and stores isolated Control Plane state under the user's local `~/.examen/states/<repo>-<hash>` directory by default (`--workspace` and `--state-dir` are optional).
 
-        Human confirmation is a behavioral convention, not a technical authorization check. Obtain explicit human confirmation before each `approve-spec`, `accept`, `request-changes`, `resume`, or `reject` invocation. An agent with sufficient CLI and state access can bypass these instructions. The CLI `actor` value is a caller-supplied audit label, not proof of human identity or approval.
+        Human confirmation is a behavioral convention, not a technical authorization check. Obtain explicit human confirmation before each `approve-spec`, `accept`, `request-changes`, `resume`, `reopen-spec`, or `reject` invocation. An agent with sufficient CLI and state access can bypass these instructions. The CLI `actor` value is a caller-supplied audit label, not proof of human identity or approval.
 
         ## 1. Translating Natural-Language Requests
 
@@ -70,10 +70,11 @@ internal static class ProjectSetupTemplates
         ## 4. Mandatory Human-in-the-Loop Gate 2 (`AwaitingAcceptance` / `EscalatedToHuman`)
 
         - Summarize the results of `examen status --id WI-001 --json` and `examen diff --id WI-001 --stat` for the user.
-        - Never execute `examen accept`, `examen request-changes`, `examen resume`, or `examen reject` without explicit human confirmation:
+        - Never execute `examen accept`, `examen request-changes`, `examen resume`, `examen reopen-spec`, or `examen reject` without explicit human confirmation:
           - Accept & merge into current branch: `examen accept --id WI-001 --merge --actor human`
           - Request further implementation changes: `examen request-changes --id WI-001 --feedback "<feedback>" --actor human`
           - Resume from `EscalatedToHuman`: `examen resume --id WI-001 --guidance "<guidance>" [--return-to-spec] --actor human`
+          - Return autonomous work to HITL 1: `examen reopen-spec --id WI-001 --reason "<reason>" --actor human`
           - Roll back worktree & branch cleanly: `examen reject --id WI-001 --reason "<reason>" --actor human`
         """;
 
@@ -82,7 +83,7 @@ internal static class ProjectSetupTemplates
 
         - Drive Examen workflows through the portable `examen` CLI (`examen grill`, `examen approve-spec`, `examen run`, `examen status --json`, `examen diff`, `examen accept`).
         - Never hardcode machine-specific `--workspace` or `--state-dir` paths in repository files or agent configurations.
-        - Respect both HITL checkpoints (`AwaitingSpecApproval` and `AwaitingAcceptance`): never call `approve-spec`, `accept`, `request-changes`, `resume`, or `reject` without explicit human confirmation.
+        - Respect human-decision actions (`approve-spec`, `accept`, `request-changes`, `resume`, `reopen-spec`, and `reject`): never call them without explicit human confirmation.
         - Never edit files manually inside Examen's isolated Git worktrees (`~/.examen/states/.../worktrees/...`).
         - Keep secrets in local environment variables or `.env` / `.env.local` / `.examen.local.json` (gitignored); never commit secrets or personal endpoints.
         """;

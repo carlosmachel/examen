@@ -48,7 +48,7 @@ public sealed class NativeReviewAgent : IReviewAgent
             return CreateFailedResult(AgentStopReason.Cancelled, "Review was cancelled before starting.", tokenUsage: null, iterationsUsed: 0);
         }
 
-        _progress?.Report("Reviewing changes against Spec & ADR...");
+        _progress?.Report("Reviewing changes against Spec and ADR when present...");
 
         var toolkitOptions = new NativeCodingAgentOptions(
             maxIterationsPerRequest: _options.MaxIterationsPerRequest,
@@ -153,7 +153,7 @@ public sealed class NativeReviewAgent : IReviewAgent
 
         builder.AppendLine();
         builder.Append(
-            "Inspect the workspace files using list_files and read_file, verify full compliance with Spec, ADR, and real automated test coverage, " +
+            "Inspect the workspace files using list_files and read_file, verify full compliance with Spec, and ADR when present, and real automated test coverage, " +
             "and return strictly a single JSON object with \"summary\" and \"findings\".");
         return builder.ToString();
     }
