@@ -1,0 +1,206 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-arm64
+            os: macos-latest
+            archive_ext: tar.gz
+            binary_name: examen
+          - rid: osx-x64
+            os: macos-15-intel
+            archive_ext: tar.gz
+            binary_name: examen
+          - rid: linux-x64
+            os: ubuntu-latest
+            archive_ext: tar.gz
+            binary_name: examen
+          - rid: win-x64
+            os: windows-latest
+            archive_ext: zip
+            binary_name: examen.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve version from tag
+        id: version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "semver=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish self-contained single-file binary
+        shell: bash
+        run: |
+          dotnet publish src/Examen.Cli/Examen.Cli.csproj \
+            -c Release \
+            -r "${{ matrix.rid }}" \
+            --self-contained \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:Version="${{ steps.version.outputs.semver }}" \
+            -o "artifacts/publish-${{ matrix.rid }}"
+
+      - name: Smoke test published binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="artifacts/publish-${{ matrix.rid }}/${{ matrix.binary_name }}"
+          chmod +x "$bin"
+          "$bin" --version
+          "$bin" --help | grep -q "setup"
+
+          tmp_repo="$(mktemp -d)"
+          trap 'rm -rf "$tmp_repo"' EXIT
+          setup_json="$("$bin" setup --workspace "$tmp_repo" --json)"
+          echo "$setup_json" | grep -q '"mode": "greenfield"'
+
+          python3 - "$bin" <<'PY'
+          import json, subprocess, sys
+          bin_path = sys.argv[1]
+          proc = subprocess.Popen(
+              [bin_path, "mcp"],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          proc.stdin.write(json.dumps({
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize",
+              "params": {
+                  "protocolVersion": "2025-03-26",
+                  "capabilities": {},
+                  "clientInfo": {"name": "release-smoke", "version": "1.0.0"},
+              },
+          }) + "\n")
+          proc.stdin.flush()
+          init_line = proc.stdout.readline().strip()
+          init_doc = json.loads(init_line)
+          assert init_doc["result"]["serverInfo"]["name"] == "Examen", init_line
+
+          proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+          proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+          proc.stdin.flush()
+          tools_line = proc.stdout.readline().strip()
+          tools_doc = json.loads(tools_line)
+          names = {t["name"] for t in tools_doc["result"]["tools"]}
+          assert "examen_init" in names and "examen_accept" in names, tools_line
+
+          proc.stdin.close()
+          proc.wait(timeout=20)
+          assert proc.returncode == 0, f"MCP exited {proc.returncode}: {proc.stderr.read()}"
+          PY
+
+      - name: Smoke test published binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path "artifacts/publish-${{ matrix.rid }}" "${{ matrix.binary_name }}"
+          & $bin --version
+          $help = & $bin --help | Out-String
+          if ($help -notmatch 'setup') { throw "Help output missing 'setup'." }
+
+          $tmpRepo = Join-Path ([System.IO.Path]::GetTempPath()) ("examen-smoke-" + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmpRepo | Out-Null
+          try {
+            $setupJson = (& $bin setup --workspace $tmpRepo --json) | Out-String
+            $parsed = $setupJson | ConvertFrom-Json
+            if ($parsed.mode -ne 'greenfield') { throw "Expected greenfield mode, got '$($parsed.mode)'." }
+          } finally {
+            Remove-Item -Recurse -Force $tmpRepo -ErrorAction SilentlyContinue
+          }
+
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($bin, 'mcp')
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1.0.0"}}}')
+          $proc.StandardInput.Flush()
+          $initLine = $proc.StandardOutput.ReadLine()
+          if ($initLine -notmatch '"name":"Examen"') { throw "Unexpected MCP init response: $initLine" }
+          $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+          $proc.StandardInput.WriteLine('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')
+          $proc.StandardInput.Flush()
+          $toolsLine = $proc.StandardOutput.ReadLine()
+          $proc.StandardInput.Close()
+          $proc.WaitForExit(20000) | Out-Null
+          if ($proc.ExitCode -ne 0) { throw "MCP smoke test exited with code $($proc.ExitCode)." }
+          if ($toolsLine -notmatch '"examen_init"') {
+            throw "Unexpected MCP tools/list response: $toolsLine"
+          }
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          archive_base="examen-${{ steps.version.outputs.tag }}-${{ matrix.rid }}"
+          if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
+            tar -C "artifacts/publish-${{ matrix.rid }}" -czf "dist/${archive_base}.tar.gz" "${{ matrix.binary_name }}"
+          else
+            (cd "artifacts/publish-${{ matrix.rid }}" && 7z a -tzip "../../dist/${archive_base}.zip" "${{ matrix.binary_name }}")
+          fi
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum examen-* | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/examen-*
+            dist/SHA256SUMS.txt

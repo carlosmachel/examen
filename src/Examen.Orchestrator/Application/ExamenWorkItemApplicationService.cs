@@ -31,7 +31,10 @@ public sealed class ExamenWorkItemApplicationService
         var planes = ControlDataPlaneGuard.ValidateAndResolveExistingWorkspace(request.WorkspacePath, request.StateDir);
         var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
         _ = workspaceGuard.ResolvePath(request.SpecPath);
-        _ = workspaceGuard.ResolvePath(request.AdrPath);
+        if (!string.IsNullOrWhiteSpace(request.AdrPath))
+        {
+            _ = workspaceGuard.ResolvePath(request.AdrPath);
+        }
 
         var targets = ControlDataPlaneGuard.ParseVerificationTargets(request.RawTargets, workspaceGuard);
         var store = _storeFactory(planes.WorkItemsDirectory);
@@ -179,7 +182,7 @@ public sealed class ExamenWorkItemApplicationService
         var item = await LoadRequiredAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
 
         string? rolledBackBranch = null;
-        if (IsRejectableState(item.State)
+        if (item.CanReject
             && !string.IsNullOrWhiteSpace(reason)
             && item.WorkspaceIsolation is { IsActive: true } activeIsolation)
         {
@@ -197,6 +200,52 @@ public sealed class ExamenWorkItemApplicationService
         await store.SaveAsync(item, CancellationToken.None).ConfigureAwait(false);
 
         return new RejectWorkItemOutcome(item, rolledBackBranch);
+    }
+
+    public async Task<ReopenSpecWorkItemOutcome> ReopenSpecAsync(
+        string stateDir,
+        string workItemId,
+        string reason,
+        bool discardWorktree,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        var paths = ControlDataPlaneGuard.ResolveStateOnlyPaths(stateDir);
+        var store = _storeFactory(paths.WorkItemsDirectory);
+        await EnsureExistsAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
+
+        await using var exclusiveLock = _lockFactory(paths.WorkItemsDirectory).Acquire(workItemId);
+        var item = await LoadRequiredAsync(store, workItemId, cancellationToken).ConfigureAwait(false);
+        if (!item.CanReopenSpec)
+        {
+            throw new InvalidStateTransitionException(
+                item.State,
+                $"Cannot reopen spec from state '{item.State}'.",
+                WorkItemState.AwaitingSpecApproval);
+        }
+
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException("Value must not be empty.", nameof(reason));
+        }
+
+        string? discardedBranch = null;
+        var rolledBack = false;
+        if (discardWorktree && item.WorkspaceIsolation is { IsActive: true } activeIsolation)
+        {
+            await _isolationManager.RollbackRejectedAsync(
+                activeIsolation,
+                cleanupUntrackedSourcePaths: null,
+                cancellationToken).ConfigureAwait(false);
+            discardedBranch = activeIsolation.BranchName;
+            item.ClearWorkspaceIsolation();
+            rolledBack = true;
+        }
+
+        item.ReopenSpec(reason, actor);
+        await store.SaveAsync(item, rolledBack ? CancellationToken.None : cancellationToken).ConfigureAwait(false);
+
+        return new ReopenSpecWorkItemOutcome(item, discardedBranch);
     }
 
     private IWorkItemStore CreateStoreForStateDir(string stateDir)
@@ -272,8 +321,4 @@ public sealed class ExamenWorkItemApplicationService
             .Select(static path => path!)
             .ToArray();
 
-    private static bool IsRejectableState(WorkItemState state) =>
-        state is WorkItemState.AwaitingSpecApproval
-            or WorkItemState.EscalatedToHuman
-            or WorkItemState.AwaitingAcceptance;
 }

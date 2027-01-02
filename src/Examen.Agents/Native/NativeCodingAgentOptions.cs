@@ -4,10 +4,13 @@ namespace Examen.Agents.Native;
 
 public sealed record NativeCodingAgentOptions
 {
+    public const int DefaultMaxIterationsPerRequest = 25;
+    public static readonly TimeSpan DefaultExecutionTimeout = TimeSpan.FromMinutes(5);
+
     public const string DefaultSystemInstructions =
         "You are a disciplined software engineering coding agent operating inside a strictly confined workspace. " +
         "Use only the provided file tools (list_files, read_file, write_file, edit_file, delete_file) to inspect and modify files. " +
-        "Implement ALL requirements from the approved Spec and ADR completely, together with real automated tests that validate the actual behavior and edge cases. " +
+        "Implement ALL requirements from the approved Spec, and ADR when present, completely, together with real automated tests that validate the actual behavior and edge cases. " +
         "NEVER leave stubs, placeholders, NotImplementedException, TODOs, or empty/trivial template tests. " +
         "NEVER downgrade TargetFramework or create, duplicate, or disable unsolicited .sln, .slnx, or .csproj files. " +
         "When you need to remove wrong, duplicate, or obsolete files inside the workspace (e.g., resolving duplicate project/solution conflicts like MSB1011), use delete_file safely. " +
@@ -17,7 +20,7 @@ public sealed record NativeCodingAgentOptions
     private string _systemInstructions = DefaultSystemInstructions;
 
     public NativeCodingAgentOptions(
-        int maxIterationsPerRequest = 12,
+        int maxIterationsPerRequest = DefaultMaxIterationsPerRequest,
         TimeSpan? executionTimeout = null,
         int maxListEntries = 200,
         int maxReadLines = 250,
@@ -32,7 +35,7 @@ public sealed record NativeCodingAgentOptions
                 "MaxIterationsPerRequest must be at least 1.");
         }
 
-        var timeout = executionTimeout ?? TimeSpan.FromMinutes(3);
+        var timeout = executionTimeout ?? DefaultExecutionTimeout;
         if (timeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(

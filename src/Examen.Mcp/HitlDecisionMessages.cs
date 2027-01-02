@@ -21,7 +21,9 @@ internal static class HitlDecisionMessages
             "examen_approve_spec",
             item,
             WorkItemState.Implementing,
-            $"marks Spec '{item.SpecPath}' and ADR '{item.AdrPath}' as approved (HITL 1) and unlocks the autonomous implementation loop (examen_run).");
+            item.AdrPath is null
+                ? $"marks Spec '{item.SpecPath}' as approved (HITL 1) and unlocks the autonomous implementation loop (examen_run); no ADR is required."
+                : $"marks Spec '{item.SpecPath}' and ADR '{item.AdrPath}' as approved (HITL 1) and unlocks the autonomous implementation loop (examen_run).");
     }
 
     public static string Accept(WorkItemContext item, bool merge)
@@ -66,16 +68,39 @@ internal static class HitlDecisionMessages
 
     public static string Reject(WorkItemContext item, string reason)
     {
-        RequireState(
-            item,
-            "examen_reject",
-            WorkItemState.AwaitingSpecApproval,
-            WorkItemState.EscalatedToHuman,
-            WorkItemState.AwaitingAcceptance);
+        RequireCanReject(item);
         var sideEffect = item.WorkspaceIsolation is { IsActive: true } isolation
             ? $"terminal rejection; DELETES worktree '{isolation.WorktreePath}' and branch '{isolation.BranchName}' (zero-residue cleanup). Reason: \"{reason}\"."
             : $"terminal rejection; no active worktree or branch to delete. Reason: \"{reason}\".";
         return Compose("examen_reject", item, WorkItemState.Rejected, sideEffect);
+    }
+
+    public static string ReopenSpec(WorkItemContext item, string reason, bool discardWorktree)
+    {
+        if (!item.CanReopenSpec)
+        {
+            throw new McpException(
+                $"'examen_reopen_spec' is not valid for work item '{item.Id}' in state '{item.State}'. No confirmation was requested.");
+        }
+
+        var worktreeEffect = DescribeReopenWorktreeEffect(item.WorkspaceIsolation, discardWorktree);
+        return Compose(
+            "examen_reopen_spec",
+            item,
+            WorkItemState.AwaitingSpecApproval,
+            $"RESETS the failed-attempt counter ({item.FailedAttemptCount} -> 0), revokes Spec approval, clears prior evidence, and records the reason \"{reason}\"; {worktreeEffect}. Source Spec '{item.SpecPath}' and Source ADR '{item.AdrPath ?? "(none)"}' files are kept.");
+    }
+
+    private static string DescribeReopenWorktreeEffect(WorkspaceIsolationInfo? isolation, bool discardWorktree)
+    {
+        if (isolation is not { IsActive: true })
+        {
+            return "there is no active worktree to preserve or delete";
+        }
+
+        return discardWorktree
+            ? $"DELETES active worktree '{isolation.WorktreePath}' and branch '{isolation.BranchName}'"
+            : $"preserves active worktree '{isolation.WorktreePath}' and branch '{isolation.BranchName}'";
     }
 
     public static string SmokeTest(WorkItemContext item, SmokeTestPlan plan)
@@ -120,5 +145,16 @@ internal static class HitlDecisionMessages
 
         throw new McpException(
             $"'{toolName}' is not valid for work item '{item.Id}' in state '{item.State}' (allowed: {string.Join(", ", allowed)}). No confirmation was requested.");
+    }
+
+    private static void RequireCanReject(WorkItemContext item)
+    {
+        if (item.CanReject)
+        {
+            return;
+        }
+
+        throw new McpException(
+            $"'examen_reject' is not valid for work item '{item.Id}' in state '{item.State}'. No confirmation was requested.");
     }
 }

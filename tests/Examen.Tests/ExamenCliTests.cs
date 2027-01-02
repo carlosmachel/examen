@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using Examen.Agents.Providers;
 using Examen.Cli;
 using Examen.Core.Domain;
+using Examen.Infrastructure.Git;
 using Examen.Infrastructure.Persistence;
 using Examen.Orchestrator.Application;
 using Microsoft.Extensions.AI;
@@ -73,6 +75,31 @@ public sealed class ExamenCliTests : IDisposable
 
         Assert.Equal(CliExitCodes.PlaneOrPathViolation, codeParent);
         Assert.Contains("must not be inside Control Plane", errParent);
+    }
+
+    [Fact]
+    public async Task Cli_RejectsStateDirUnderIntermediateWorkspaceSymlink()
+    {
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "nested"));
+        var alias = Path.Combine(_tempRoot, "alias");
+        try
+        {
+            Directory.CreateSymbolicLink(alias, _workspaceRoot);
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var statePath = Path.Combine(alias, "nested");
+
+        var (code, _, error) = await InvokeAsync(
+            TestCliApp.Create(),
+            "init", "--workspace", _workspaceRoot, "--state-dir", statePath,
+            "--id", "WI-BYPASS", "--title", "Symlink overlap", "--spec", "docs/spec.md", "--adr", "docs/adr.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, code);
+        Assert.Contains("must not be inside Data Plane", error);
+        Assert.False(Directory.Exists(Path.Combine(statePath, "work-items")));
     }
 
     [Fact]
@@ -162,17 +189,182 @@ public sealed class ExamenCliTests : IDisposable
         Assert.Equal(string.Empty, acceptErr);
         Assert.Contains("Final state: 'Accepted'", acceptOut);
 
-        // Verify Control Plane files exist in --state-dir
         var stateFile = Path.Combine(_stateDir, "work-items", "WI-CLI-01.json");
         Assert.True(File.Exists(stateFile));
-
         var logFiles = Directory.GetFiles(Path.Combine(_stateDir, "logs"), "*.log");
         Assert.True(logFiles.Length >= 2, $"Expected build and test log files in state-dir/logs, found {logFiles.Length}.");
-
-        // Verify Data Plane (--workspace) has zero examen state or log artifacts
         Assert.False(Directory.Exists(Path.Combine(_workspaceRoot, ".examen")));
         Assert.Empty(Directory.GetFiles(_workspaceRoot, "*.log", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(_workspaceRoot, "WI-CLI-01.json", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Cli_Init_AllowsMissingAdr_AndStillRejectsAdrPathTraversal()
+    {
+        var app = TestCliApp.Create();
+        var (code, _, error) = await InvokeAsync(
+            app,
+            "init",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-SPEC-ONLY",
+            "--title", "Spec only item",
+            "--spec", "docs/spec.md");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(string.Empty, error);
+        var loaded = await new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items")).LoadAsync("WI-SPEC-ONLY");
+        Assert.Null(loaded!.AdrPath);
+
+        var (traversalCode, _, traversalError) = await InvokeAsync(
+            app,
+            "init",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-ADR-TRAVERSAL",
+            "--title", "Invalid ADR path",
+            "--spec", "docs/spec.md",
+            "--adr", "../outside.md");
+
+        Assert.Equal(CliExitCodes.PlaneOrPathViolation, traversalCode);
+        Assert.Contains("[PATH VIOLATION]", traversalError);
+        Assert.False(File.Exists(Path.Combine(_stateDir, "work-items", "WI-ADR-TRAVERSAL.json")));
+    }
+
+    [Fact]
+    public async Task Cli_ReopenSpec_FromImplementing_ResetsHITL1AndAcceptsHumanReason()
+    {
+        var app = TestCliApp.Create();
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        var item = WorkItemContext.Create("WI-CLI-REOPEN", "Return to spec");
+        item.SubmitForSpecApproval("docs/spec.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("needs more work");
+        await store.SaveAsync(item);
+
+        var (code, output, error) = await InvokeAsync(
+            app,
+            "reopen-spec",
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-REOPEN",
+            "--reason", "Clarify failure criteria");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(string.Empty, error);
+        Assert.Contains("AwaitingSpecApproval", output);
+        var reopened = await store.LoadAsync("WI-CLI-REOPEN");
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, reopened!.State);
+        Assert.Equal(0, reopened.FailedAttemptCount);
+        Assert.False(reopened.IsSpecApproved);
+        Assert.Equal("Clarify failure criteria", reopened.LastFailureReason);
+
+        var rejectable = WorkItemContext.Create("WI-CLI-REJECT-AUTO", "Reject autonomous work");
+        rejectable.SubmitForSpecApproval("docs/spec.md");
+        rejectable.ApproveSpec();
+        await store.SaveAsync(rejectable);
+        var (rejectCode, rejectOutput, rejectError) = await InvokeAsync(
+            app,
+            "reject",
+            "--state-dir", _stateDir,
+            "--id", "WI-CLI-REJECT-AUTO",
+            "--reason", "Stop autonomous work");
+
+        Assert.Equal(CliExitCodes.Success, rejectCode);
+        Assert.Equal(string.Empty, rejectError);
+        Assert.Contains("Final state: 'Rejected'", rejectOutput);
+        Assert.Equal(WorkItemState.Rejected, (await store.LoadAsync("WI-CLI-REJECT-AUTO"))!.State);
+    }
+
+    [Fact]
+    public async Task Cli_ReopenSpec_DiscardWorktree_PreservesSourceSpecAndReportsDiscard()
+    {
+        InitializeGitRepository(_workspaceRoot);
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "wi-cli-reopen-discard.md");
+        var adrPath = Path.Combine(_workspaceRoot, "docs", "adr", "wi-cli-reopen-discard.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(adrPath)!);
+        await File.WriteAllTextAsync(specPath, "# Source Spec\n");
+        await File.WriteAllTextAsync(adrPath, "# Source ADR\n");
+
+        const string id = "WI-CLI-REOPEN-DISCARD";
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        var item = WorkItemContext.Create(id, "Discard worktree");
+        item.SubmitForSpecApproval("docs/specs/wi-cli-reopen-discard.md", "docs/adr/wi-cli-reopen-discard.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("needs revised spec");
+        var manager = new GitWorktreeManager();
+        var isolation = await manager.PrepareAsync(_workspaceRoot, Path.Combine(_stateDir, "worktrees"), item);
+        item.AttachWorkspaceIsolation(isolation);
+        await store.SaveAsync(item);
+
+        var (code, output, error) = await InvokeAsync(
+            TestCliApp.Create(),
+            "reopen-spec",
+            "--state-dir", _stateDir,
+            "--id", id,
+            "--reason", "Clarify behavior",
+            "--discard-worktree");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(string.Empty, error);
+        Assert.Contains("Discarded isolated worktree and deleted branch 'examen/wi-cli-reopen-discard'", output);
+        Assert.Contains("Source Spec/ADR files were preserved.", output);
+        Assert.False(Directory.Exists(isolation.WorktreePath));
+        Assert.Equal(string.Empty, RunGit(_workspaceRoot, "branch", "--list", "examen/wi-cli-reopen-discard").Trim());
+        Assert.Equal("# Source Spec\n", await File.ReadAllTextAsync(specPath));
+        Assert.Equal("# Source ADR\n", await File.ReadAllTextAsync(adrPath));
+    }
+
+    [Fact]
+    public async Task Cli_ReopenSpec_ReportsInvalidStateAndHeldOperationLock()
+    {
+        var app = TestCliApp.Create();
+        var workItemsDirectory = Path.Combine(_stateDir, "work-items");
+        var store = new JsonFileWorkItemStore(workItemsDirectory);
+        var awaitingApproval = WorkItemContext.Create("WI-REOPEN-INVALID", "Invalid reopen state");
+        awaitingApproval.SubmitForSpecApproval("docs/spec.md");
+        await store.SaveAsync(awaitingApproval);
+
+        var invalid = await InvokeAsync(
+            app,
+            "reopen-spec",
+            "--state-dir", _stateDir,
+            "--id", awaitingApproval.Id,
+            "--reason", "Try invalid transition");
+        Assert.Equal(CliExitCodes.DomainStateError, invalid.ExitCode);
+        Assert.Contains("[STATE ERROR]", invalid.Stderr);
+
+        var autonomous = WorkItemContext.Create("WI-REOPEN-LOCKED", "Locked reopen");
+        autonomous.SubmitForSpecApproval("docs/spec.md");
+        autonomous.ApproveSpec();
+        autonomous.BeginVerification();
+        await store.SaveAsync(autonomous);
+
+        await using (new FileWorkItemExclusiveLock(workItemsDirectory).Acquire(autonomous.Id))
+        {
+            var locked = await InvokeAsync(
+                app,
+                "reopen-spec",
+                "--state-dir", _stateDir,
+                "--id", autonomous.Id,
+                "--reason", "Must wait for lock");
+            Assert.Equal(CliExitCodes.DomainStateError, locked.ExitCode);
+            Assert.Contains("[CONCURRENCY ERROR]", locked.Stderr);
+        }
+    }
+
+    [Fact]
+    public async Task Cli_Help_DocumentsReopenAndOptionalAdr()
+    {
+        var (code, output, error) = await InvokeAsync(TestCliApp.Create(), "--help");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(string.Empty, error);
+        Assert.Contains("reopen-spec", output);
+        Assert.Contains("--discard-worktree", output);
+        Assert.Contains("[--adr <rel>]", output);
     }
 
     [Fact]
@@ -724,6 +916,46 @@ public sealed class ExamenCliTests : IDisposable
 
         File.WriteAllText(Path.Combine(projectDir, "BrokenCliTarget.csproj"), csproj);
         File.WriteAllText(Path.Combine(projectDir, "Broken.cs"), brokenCode);
+    }
+
+    private static void InitializeGitRepository(string repositoryRoot)
+    {
+        Directory.CreateDirectory(repositoryRoot);
+        File.WriteAllText(Path.Combine(repositoryRoot, "README.md"), "# CLI Git test\n");
+        RunGit(repositoryRoot, "init", "-b", "main");
+        RunGit(repositoryRoot, "add", "-A");
+        RunGit(repositoryRoot, "-c", "user.name=TestUser", "-c", "user.email=test@local", "commit", "-m", "Initial commit");
+    }
+
+    private static string RunGit(string workingDirectory, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Git in CLI test.");
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {stderr}");
+        }
+
+        return stdout;
     }
 
     private sealed class ScriptedFakeChatClient : IChatClient

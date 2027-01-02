@@ -19,69 +19,16 @@ public sealed class StubGrillAgent : IGrillAgent
 
         var isRevision = !string.IsNullOrWhiteSpace(request.RevisionFeedback);
 
-        if (!request.ForceFinalize && (request.History is null || request.History.Count == 0))
+        if (ShouldAskQuestion(request))
         {
-            IReadOnlyList<string> questions = isRevision
-                ? [$"Confirm any extra constraints for revising '{request.Title}' based on feedback: '{request.RevisionFeedback!.Trim()}'?"]
-                : [$"What are the explicit acceptance criteria and non-goals for '{request.Title}'?"];
-
-            return Task.FromResult(new GrillTurnResult(
-                Status: GrillTurnStatus.NeedsMoreInfo,
-                Questions: questions,
-                Draft: null,
-                IterationsUsed: 1,
-                TokenUsage: new AgentTokenUsage(InputTokens: 0, OutputTokens: 0, TotalTokens: 0)));
+            return Task.FromResult(CreateQuestionResult(request, isRevision));
         }
 
-        var answersSection = new StringBuilder();
-        if (request.History is { Count: > 0 })
-        {
-            foreach (var exchange in request.History)
-            {
-                answersSection.AppendLine(CultureInfo.InvariantCulture, $"- **Round {exchange.RoundNumber}:** {exchange.HumanAnswer}");
-            }
-        }
-        else
-        {
-            answersSection.AppendLine("- Finalized directly without additional rounds.");
-        }
-
-        var revisionSection = isRevision
-            ? $"\n\n## Revision Applied\n- **Feedback:** {request.RevisionFeedback!.Trim()}"
-            : string.Empty;
-
-        var specMarkdown = $"""
-            # Spec: {request.Title} ({request.WorkItemId})
-
-            ## Goal
-            {request.InitialIdea.Trim()}
-
-            ## Clarifications & Acceptance Criteria
-            {answersSection.ToString().TrimEnd()}{revisionSection}
-
-            ## Verification
-            - Must compile cleanly with zero errors.
-            - Must pass all deterministic automated tests.
-            """;
-
-        var adrMarkdown = $"""
-            # ADR: {request.Title} ({request.WorkItemId})
-
-            - **Status:** {(isRevision ? "Revised (HITL 1)" : "Proposed (HITL 1)")}
-
-            ## Context
-            {request.InitialIdea.Trim()}
-
-            ## Decisions & Constraints
-            {answersSection.ToString().TrimEnd()}{revisionSection}
-
-            ## Consequences
-            - Scoped implementation with deterministic build and test verification before HITL 2 acceptance.
-            """;
-
-        var summary = isRevision
-            ? $"[StubGrillAgent] Revised Spec and ADR for '{request.WorkItemId}' addressing feedback '{request.RevisionFeedback!.Trim()}' after {request.History?.Count ?? 0} round(s)."
-            : $"[StubGrillAgent] Consolidated Spec and ADR for '{request.WorkItemId}' after {request.History?.Count ?? 0} round(s).";
+        var answersSection = BuildAnswersSection(request.History);
+        var revisionSection = BuildRevisionSection(request.RevisionFeedback);
+        var specMarkdown = BuildSpecMarkdown(request, answersSection, revisionSection);
+        var adrMarkdown = BuildAdrMarkdown(request, answersSection, revisionSection, isRevision);
+        var summary = BuildSummary(request, isRevision);
 
         var draft = new GrillDraft(
             SpecMarkdown: specMarkdown,
@@ -94,5 +41,97 @@ public sealed class StubGrillAgent : IGrillAgent
             Draft: draft,
             IterationsUsed: 1,
             TokenUsage: new AgentTokenUsage(InputTokens: 0, OutputTokens: 0, TotalTokens: 0)));
+    }
+
+    private static bool ShouldAskQuestion(GrillSessionRequest request) =>
+        !request.ForceFinalize && (request.History is null || request.History.Count == 0);
+
+    private static GrillTurnResult CreateQuestionResult(GrillSessionRequest request, bool isRevision)
+    {
+        var question = isRevision
+            ? $"Confirm any extra constraints for revising '{request.Title}' based on feedback: '{request.RevisionFeedback!.Trim()}'?"
+            : $"What are the explicit acceptance criteria and non-goals for '{request.Title}'?";
+
+        return new GrillTurnResult(
+            Status: GrillTurnStatus.NeedsMoreInfo,
+            Questions: [question],
+            Draft: null,
+            IterationsUsed: 1,
+            TokenUsage: new AgentTokenUsage(InputTokens: 0, OutputTokens: 0, TotalTokens: 0));
+    }
+
+    private static string BuildAnswersSection(IReadOnlyList<GrillExchange> history)
+    {
+        var answers = new StringBuilder();
+        if (history is { Count: > 0 })
+        {
+            foreach (var exchange in history)
+            {
+                answers.AppendLine(CultureInfo.InvariantCulture, $"- **Round {exchange.RoundNumber}:** {exchange.HumanAnswer}");
+            }
+
+            return answers.ToString().TrimEnd();
+        }
+
+        return "- Finalized directly without additional rounds.";
+    }
+
+    private static string BuildRevisionSection(string? revisionFeedback) =>
+        string.IsNullOrWhiteSpace(revisionFeedback)
+            ? string.Empty
+            : $"\n\n## Revision Applied\n- **Feedback:** {revisionFeedback.Trim()}";
+
+    private static string BuildSpecMarkdown(
+        GrillSessionRequest request,
+        string answersSection,
+        string revisionSection) =>
+        $"""
+            # Spec: {request.Title} ({request.WorkItemId})
+
+            ## Goal
+            {request.InitialIdea.Trim()}
+
+            ## Clarifications & Acceptance Criteria
+            {answersSection}{revisionSection}
+
+            ## Verification
+            - Must compile cleanly with zero errors.
+            - Must pass all deterministic automated tests.
+            """;
+
+    private static string? BuildAdrMarkdown(
+        GrillSessionRequest request,
+        string answersSection,
+        string revisionSection,
+        bool isRevision)
+    {
+        if (!request.IncludeAdr)
+        {
+            return null;
+        }
+
+        var status = isRevision ? "Revised (HITL 1)" : "Proposed (HITL 1)";
+        return $"""
+            # ADR: {request.Title} ({request.WorkItemId})
+
+            - **Status:** {status}
+
+            ## Context
+            {request.InitialIdea.Trim()}
+
+            ## Decisions & Constraints
+            {answersSection}{revisionSection}
+
+            ## Consequences
+            - Scoped implementation with deterministic build and test verification before HITL 2 acceptance.
+            """;
+    }
+
+    private static string BuildSummary(GrillSessionRequest request, bool isRevision)
+    {
+        var itemSummary = isRevision ? "Revised" : "Consolidated";
+        var artifactSummary = request.IncludeAdr ? "Spec and ADR" : "Spec";
+        var feedback = isRevision ? $" addressing feedback '{request.RevisionFeedback!.Trim()}'" : string.Empty;
+        return $"[StubGrillAgent] {itemSummary} {artifactSummary} for '{request.WorkItemId}'{feedback} after {request.History?.Count ?? 0} round(s).";
     }
 }

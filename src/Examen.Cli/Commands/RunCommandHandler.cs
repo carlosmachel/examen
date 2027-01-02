@@ -17,10 +17,11 @@ internal static class RunCommandHandler
             ["stub", "skip-review", "no-worktree", "allow-protected-paths"]);
 
         var useStub = command.HasFlag("stub");
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var request = new RunWorkItemRequest
         {
-            WorkspacePath = command.GetRequiredOption("workspace"),
-            StateDir = command.GetRequiredOption("state-dir"),
+            WorkspacePath = planes.WorkspaceRoot,
+            StateDir = planes.StateRoot,
             WorkItemId = command.GetRequiredOption("id"),
             UseStub = useStub,
             SkipReview = command.HasFlag("skip-review"),

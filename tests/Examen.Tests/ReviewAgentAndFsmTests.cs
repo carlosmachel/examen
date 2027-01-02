@@ -287,6 +287,37 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         Assert.Equal(ReviewSeverity.Warning, result.Findings[1].Severity);
     }
 
+    [Fact]
+    public async Task NativeReviewAgent_SpecOnlyWorkItemIsGroundedWithoutRequiringAnAdr()
+    {
+        Directory.CreateDirectory(Path.Combine(_workspaceRoot, "docs"));
+        await File.WriteAllTextAsync(Path.Combine(_workspaceRoot, "docs", "spec.md"), "# Required Spec\nAcceptance criteria.");
+        string? capturedInstructions = null;
+        string? capturedPrompt = null;
+        var client = new ScriptedFakeChatClient(
+        [
+            (messages, options, _) =>
+            {
+                capturedInstructions = options?.Instructions;
+                capturedPrompt = string.Join("\n", messages.Select(static message => message.Text));
+                return Task.FromResult(new ChatResponse(new ChatMessage(
+                    ChatRole.Assistant,
+                    """{ "summary": "Clean", "findings": [] }""")));
+            }
+        ]);
+        var item = CreateImplementingWorkItem("WI-REV-SPEC-ONLY", specPath: "docs/spec.md", adrPath: null);
+        var result = await new NativeReviewAgent(client, new SafePathGuard(_workspaceRoot))
+            .ReviewAsync(new ReviewRequest(item, 1, CreateCompleteEvidence()));
+
+        Assert.True(result.IsApproved);
+        Assert.NotNull(capturedInstructions);
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("Spec, EVERY architectural decision in the ADR when present", capturedInstructions);
+        Assert.Contains("Required Spec", capturedPrompt);
+        Assert.DoesNotContain("=== ADR", capturedPrompt);
+        Assert.Contains("Spec, and ADR when present", capturedPrompt);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("not json at all")]
@@ -451,7 +482,7 @@ public sealed class ReviewAgentAndFsmTests : IDisposable
         string id,
         int maxAttempts = 3,
         string specPath = "docs/specs/spec.md",
-        string adrPath = "docs/adr/009.md")
+        string? adrPath = "docs/adr/009.md")
     {
         var item = WorkItemContext.Create(id, $"Title for {id}", maxAttempts);
         item.SubmitForSpecApproval(specPath, adrPath);

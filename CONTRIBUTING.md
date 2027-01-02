@@ -33,7 +33,7 @@ The project boundaries are enforced by `tests/Examen.Tests/ArchitectureBoundaryT
 
 - `Examen.Core` stays pure: no `System.IO`, `System.Diagnostics.Process`, AI SDKs or `Spectre.Console`.
 - `Examen.Infrastructure` and `Examen.Agents` never reference each other.
-- `Examen.Cli` and `Examen.Mcp` are the only two Composition Roots. Neither references the other nor any LLM provider SDK directly. `ModelContextProtocol` lives only in `Examen.Mcp`, which never writes to `stdout`.
+- `Examen.Cli` is the sole executable Composition Root. It may reference `Examen.Mcp` only from `Program.cs` for direct MCP dispatch, before any CLI or `Spectre.Console` output. `Examen.Mcp` is a library and the only project that references `ModelContextProtocol`; it never references `Examen.Cli` or `Spectre.Console`. Neither `Examen.Cli` nor `Examen.Mcp` may directly reference LLM provider SDKs. MCP protocol stdout contains only protocol frames, without CLI/`Spectre.Console` output.
 - `Examen.Orchestrator` splits `Application/` (use cases shared by CLI and MCP) from the pure `Engine/` (`WorkflowEngine`, which depends only on `Examen.Core` and the BCL).
 - Cognitive complexity `S3776 <= 15` is a build error in `src/`. Refactor into small, cohesive methods or classes instead of suppressing it.
 - **Zero `#pragma warning disable`** and no `.editorconfig` suppressions to hide analyzer warnings (`S3776`, `S107`, `S1144`, `CA*`). The only exception is a narrowly scoped `#pragma warning disable OPENAI001` around official `[Experimental("OPENAI001")]` OpenAI Responses API calls in `Examen.Agents/Providers`.

@@ -27,7 +27,13 @@ internal static class GrillCommandHandler
                 "workspace", "state-dir", "id", "title", "idea", "spec", "adr",
                 "target", "max-rounds", "max-attempts", "actor", "max-iterations", "timeout-seconds"
             ],
-            ["force", "stub"]);
+            ["force", "stub", "no-adr"]);
+
+        var includeAdr = !command.HasFlag("no-adr");
+        if (!includeAdr && command.GetOptionalOption("adr") is not null)
+        {
+            throw new CliUsageException("Options '--no-adr' and '--adr' cannot be used together.");
+        }
 
         var id = command.GetRequiredOption("id");
         var title = command.GetRequiredOption("title");
@@ -38,11 +44,9 @@ internal static class GrillCommandHandler
         var force = command.HasFlag("force");
         var useStub = command.HasFlag("stub");
 
-        var planes = CliCommandSupport.ValidatePlanesAndWorkspace(
-            command.GetRequiredOption("workspace"),
-            command.GetRequiredOption("state-dir"));
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
-        var artifacts = ResolveNewArtifactPaths(command, id, planes.WorkspaceRoot, workspaceGuard);
+        var artifacts = ResolveNewArtifactPaths(command, id, planes.WorkspaceRoot, workspaceGuard, includeAdr);
         var targets = CliCommandSupport.ParseVerificationTargets(command.GetOptionValues("target"), workspaceGuard);
         var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
 
@@ -70,7 +74,8 @@ internal static class GrillCommandHandler
                 Title: title,
                 InitialIdea: idea,
                 MaxRounds: maxRounds,
-                UseStub: useStub);
+                UseStub: useStub,
+                IncludeAdr: includeAdr);
 
             var (outcome, telemetryRecord) = await RunTrackedGrillSessionAsync(
                 agentFactory,
@@ -100,7 +105,7 @@ internal static class GrillCommandHandler
                 artifacts.SpecFullPath,
                 artifacts.AdrFullPath,
                 planes,
-                $"Next step: review Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+                $"Next step: review the Spec{(includeAdr ? "/ADR" : string.Empty)} and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
 
             return CliExitCodes.Success;
         }
@@ -125,9 +130,7 @@ internal static class GrillCommandHandler
         var actor = command.GetOptionalOption("actor") ?? "human";
         var useStub = command.HasFlag("stub");
 
-        var planes = CliCommandSupport.ValidatePlanesAndWorkspace(
-            command.GetRequiredOption("workspace"),
-            command.GetRequiredOption("state-dir"));
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var store = new JsonFileWorkItemStore(planes.WorkItemsDirectory);
         var item = await CliCommandSupport.LoadRequiredAsync(store, id, cancellationToken).ConfigureAwait(false);
 
@@ -136,7 +139,9 @@ internal static class GrillCommandHandler
         var workspaceGuard = new SafePathGuard(planes.WorkspaceRoot);
         var artifacts = ResolveExistingArtifactPaths(item, planes.WorkspaceRoot, workspaceGuard);
         var existingSpec = await File.ReadAllTextAsync(artifacts.SpecFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-        var existingAdr = await File.ReadAllTextAsync(artifacts.AdrFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        var existingAdr = artifacts.AdrFullPath is null
+            ? null
+            : await File.ReadAllTextAsync(artifacts.AdrFullPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
         var renderer = new CliConsoleRenderer(context.Stdout, context.Stderr);
         var (agentFactory, ownedChatClient, grillMetadata) = CreateGrillAgentFactory(
@@ -156,6 +161,7 @@ internal static class GrillCommandHandler
                 InitialIdea: item.Title,
                 MaxRounds: maxRounds,
                 UseStub: useStub,
+                IncludeAdr: item.AdrPath is not null,
                 ExistingSpecMarkdown: existingSpec,
                 ExistingAdrMarkdown: existingAdr,
                 RevisionFeedback: feedback);
@@ -188,7 +194,7 @@ internal static class GrillCommandHandler
                 artifacts.SpecFullPath,
                 artifacts.AdrFullPath,
                 planes,
-                $"Next step: review revised Spec/ADR and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
+                $"Next step: review the revised Spec{(item.AdrPath is not null ? "/ADR" : string.Empty)} and run 'approve-spec --state-dir \"{planes.StateRoot}\" --id \"{item.Id}\"'.").ConfigureAwait(false);
 
             return CliExitCodes.Success;
         }
@@ -290,6 +296,7 @@ internal static class GrillCommandHandler
                 RoundNumber: round,
                 MaxRounds: parameters.MaxRounds,
                 ForceFinalize: forceFinalize || round >= parameters.MaxRounds,
+                IncludeAdr: parameters.IncludeAdr,
                 ExistingSpecMarkdown: parameters.ExistingSpecMarkdown,
                 ExistingAdrMarkdown: parameters.ExistingAdrMarkdown,
                 RevisionFeedback: parameters.RevisionFeedback);
@@ -415,9 +422,9 @@ internal static class GrillCommandHandler
                 WorkItemState.Draft);
         }
 
-        if (string.IsNullOrWhiteSpace(item.SpecPath) || string.IsNullOrWhiteSpace(item.AdrPath))
+        if (string.IsNullOrWhiteSpace(item.SpecPath))
         {
-            throw new ArgumentException($"Work item '{item.Id}' is missing SpecPath or AdrPath.");
+            throw new ArgumentException($"Work item '{item.Id}' is missing SpecPath.");
         }
     }
 
@@ -425,17 +432,20 @@ internal static class GrillCommandHandler
         ParsedCommand command,
         string id,
         string workspaceRoot,
-        SafePathGuard workspaceGuard)
+        SafePathGuard workspaceGuard,
+        bool includeAdr)
     {
         var safeSlug = SanitizeFileSlug(id);
         var specRel = (command.GetOptionalOption("spec") ?? $"docs/specs/{safeSlug}.md").Trim();
-        var adrRel = (command.GetOptionalOption("adr") ?? $"docs/adr/{safeSlug}.md").Trim();
+        var adrRel = includeAdr ? (command.GetOptionalOption("adr") ?? $"docs/adr/{safeSlug}.md").Trim() : null;
 
         var specFull = workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(specRel));
-        var adrFull = workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(adrRel));
+        var adrFull = adrRel is null
+            ? null
+            : workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(adrRel));
 
         var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        if (string.Equals(specFull, adrFull, comparison))
+        if (adrFull is not null && string.Equals(specFull, adrFull, comparison))
         {
             throw new CliUsageException("Options '--spec' and '--adr' must point to distinct files.");
         }
@@ -446,7 +456,7 @@ internal static class GrillCommandHandler
             specFull,
             adrFull,
             Path.GetRelativePath(workspaceRoot, specFull).Replace('\\', '/'),
-            Path.GetRelativePath(workspaceRoot, adrFull).Replace('\\', '/'));
+            adrFull is null ? null : Path.GetRelativePath(workspaceRoot, adrFull).Replace('\\', '/'));
     }
 
     private static GrillArtifactPaths ResolveExistingArtifactPaths(
@@ -455,25 +465,27 @@ internal static class GrillCommandHandler
         SafePathGuard workspaceGuard)
     {
         var specFull = workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(item.SpecPath!));
-        var adrFull = workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(item.AdrPath!));
+        var adrFull = item.AdrPath is null
+            ? null
+            : workspaceGuard.ResolveWithinRoot(workspaceRoot, workspaceGuard.ResolvePath(item.AdrPath));
 
         if (!File.Exists(specFull))
         {
             throw new KeyNotFoundException($"Existing spec file '{item.SpecPath}' was not found in workspace '{workspaceRoot}'.");
         }
 
-        if (!File.Exists(adrFull))
+        if (adrFull is not null && !File.Exists(adrFull))
         {
             throw new KeyNotFoundException($"Existing ADR file '{item.AdrPath}' was not found in workspace '{workspaceRoot}'.");
         }
 
         return new GrillArtifactPaths(
             item.SpecPath!,
-            item.AdrPath!,
+            item.AdrPath,
             specFull,
             adrFull,
             Path.GetRelativePath(workspaceRoot, specFull).Replace('\\', '/'),
-            Path.GetRelativePath(workspaceRoot, adrFull).Replace('\\', '/'));
+            adrFull is null ? null : Path.GetRelativePath(workspaceRoot, adrFull).Replace('\\', '/'));
     }
 
     private static void EnsureArtifactsCanBeWritten(GrillArtifactPaths artifacts, bool force)
@@ -489,7 +501,7 @@ internal static class GrillCommandHandler
                 $"Spec file '{artifacts.SpecRelPath}' already exists in workspace. Pass --force to overwrite or specify a different --spec path.");
         }
 
-        if (File.Exists(artifacts.AdrFullPath))
+        if (artifacts.AdrFullPath is not null && File.Exists(artifacts.AdrFullPath))
         {
             throw new ArtifactAlreadyExistsException(
                 $"ADR file '{artifacts.AdrRelPath}' already exists in workspace. Pass --force to overwrite or specify a different --adr path.");
@@ -506,13 +518,24 @@ internal static class GrillCommandHandler
 
         try
         {
-            adrTempPath = PrepareTempArtifact(workspaceGuard, artifacts.AdrFullPath, draft.AdrMarkdown);
+            if (artifacts.AdrFullPath is not null)
+            {
+                if (draft.AdrMarkdown is null)
+                {
+                    throw new InvalidOperationException("Grill draft did not include the requested ADR markdown.");
+                }
+
+                adrTempPath = PrepareTempArtifact(workspaceGuard, artifacts.AdrFullPath, draft.AdrMarkdown);
+            }
 
             File.Move(specTempPath, artifacts.SpecFullPath, overwrite: true);
             specTempPath = null;
 
-            File.Move(adrTempPath, artifacts.AdrFullPath, overwrite: true);
-            adrTempPath = null;
+            if (adrTempPath is not null)
+            {
+                File.Move(adrTempPath, artifacts.AdrFullPath!, overwrite: true);
+                adrTempPath = null;
+            }
         }
         finally
         {
@@ -583,6 +606,7 @@ internal static class GrillCommandHandler
         string InitialIdea,
         int MaxRounds,
         bool UseStub,
+        bool IncludeAdr = true,
         string? ExistingSpecMarkdown = null,
         string? ExistingAdrMarkdown = null,
         string? RevisionFeedback = null);
@@ -622,9 +646,9 @@ internal static class GrillCommandHandler
 
     private sealed record GrillArtifactPaths(
         string SpecRelPath,
-        string AdrRelPath,
+        string? AdrRelPath,
         string SpecFullPath,
-        string AdrFullPath,
+        string? AdrFullPath,
         string NormalizedSpecRel,
-        string NormalizedAdrRel);
+        string? NormalizedAdrRel);
 }

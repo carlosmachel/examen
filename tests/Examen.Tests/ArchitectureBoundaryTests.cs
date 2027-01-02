@@ -133,8 +133,8 @@ public sealed class ArchitectureBoundaryTests
     }
 
     // ADR-012: under the MCP stdio transport, stdout carries only JSON-RPC frames. Any code that can be
-    // loaded in the Examen.Mcp process must therefore never write to stdout. Examen.Cli and the
-    // Examen.Orchestrator walkthrough Program.cs are excluded: they never run inside the MCP server.
+    // loaded in the Examen.Mcp process must therefore never write to stdout. ADR-019 retires the
+    // Orchestrator walkthrough, so every remaining Orchestrator source file is scanned.
     [Fact]
     public void McpProcessCode_MustNeverWriteToStdout()
     {
@@ -147,11 +147,6 @@ public sealed class ArchitectureBoundaryTests
             "Examen.Agents",
             "Examen.Core"
         ];
-        var excludedFiles = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "src/Examen.Orchestrator/Program.cs"
-        };
-
         var violations = new List<string>();
         var scannedFileCount = 0;
         foreach (var project in scannedProjects)
@@ -162,11 +157,6 @@ public sealed class ArchitectureBoundaryTests
             foreach (var file in GetSourceFiles(projectDir))
             {
                 var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
-                if (excludedFiles.Contains(relativePath))
-                {
-                    continue;
-                }
-
                 scannedFileCount++;
                 CollectStdoutWriteViolations(relativePath, file, violations);
             }
@@ -177,6 +167,48 @@ public sealed class ArchitectureBoundaryTests
             violations.Count == 0,
             "Code loaded in the Examen.Mcp process must never write to stdout (MCP stdio JSON-RPC channel):"
             + Environment.NewLine + string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void ProductionProjects_ExamenCliMustBeTheSoleExecutable()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var projectFiles = Directory.GetDirectories(Path.Combine(repoRoot, "src"))
+            .SelectMany(directory => Directory.GetFiles(directory, "*.csproj"))
+            .ToArray();
+        Assert.Equal(6, projectFiles.Length);
+
+        foreach (var projectFile in projectFiles)
+        {
+            var project = System.Xml.Linq.XDocument.Load(projectFile);
+            var outputTypes = project.Descendants()
+                .Where(element => element.Name.LocalName == "OutputType")
+                .Select(element => element.Value.Trim())
+                .ToArray();
+            var isCli = Path.GetFileNameWithoutExtension(projectFile) == "Examen.Cli";
+            if (isCli)
+            {
+                Assert.NotEmpty(outputTypes);
+                Assert.All(outputTypes, output => Assert.Equal("Exe", output, ignoreCase: true));
+            }
+            else
+            {
+                Assert.All(outputTypes, output => Assert.Equal("Library", output, ignoreCase: true));
+            }
+        }
+    }
+
+    [Fact]
+    public void ExamenOrchestrator_MustBeLibraryWithoutWalkthroughEntryPoint()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var orchestratorDir = Path.Combine(repoRoot, "src", "Examen.Orchestrator");
+        var project = System.Xml.Linq.XDocument.Load(Path.Combine(orchestratorDir, "Examen.Orchestrator.csproj"));
+        Assert.Contains(project.Descendants(), element => element.Name.LocalName == "OutputType"
+            && string.Equals(element.Value.Trim(), "Library", StringComparison.OrdinalIgnoreCase));
+        Assert.Null(typeof(WorkflowEngine).Assembly.EntryPoint);
+        Assert.DoesNotContain(GetSourceFiles(orchestratorDir),
+            file => Path.GetFileName(file) == "Program.cs");
     }
 
     // ADR-013: elicitation goes only through McpServer.ElicitAsync, so the SDK owns both protocol eras and the
@@ -377,8 +409,9 @@ public sealed class ArchitectureBoundaryTests
         foreach (var assembly in internalAssemblies)
         {
             var refs = assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
-            Assert.DoesNotContain("Examen.Cli", refs);
-            Assert.DoesNotContain("Examen.Mcp", refs);
+            Assert.DoesNotContain("Examen.Cli", refs, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("examen", refs, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Examen.Mcp", refs, StringComparer.OrdinalIgnoreCase);
             Assert.DoesNotContain(
                 refs,
                 name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
@@ -395,7 +428,6 @@ public sealed class ArchitectureBoundaryTests
             .Select(a => a.Name ?? string.Empty)
             .ToArray();
 
-        Assert.DoesNotContain("Examen.Mcp", cliRefs);
         Assert.DoesNotContain(
             cliRefs,
             name => name.StartsWith("ModelContextProtocol", StringComparison.OrdinalIgnoreCase));
@@ -405,7 +437,8 @@ public sealed class ArchitectureBoundaryTests
             .Select(a => a.Name ?? string.Empty)
             .ToArray();
 
-        Assert.DoesNotContain("Examen.Cli", mcpRefs);
+        Assert.DoesNotContain("Examen.Cli", mcpRefs, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("examen", mcpRefs, StringComparer.OrdinalIgnoreCase);
         Assert.DoesNotContain(
             mcpRefs,
             name => name.StartsWith("Spectre.Console", StringComparison.OrdinalIgnoreCase));
@@ -450,6 +483,69 @@ public sealed class ArchitectureBoundaryTests
         {
             Assert.DoesNotContain("AzureOpenAiOptions", param.ParameterType.FullName ?? string.Empty, StringComparison.Ordinal);
         }
+    }
+
+    // ADR-019: Examen.Cli (assembly 'examen') hosts the 'mcp' subcommand as a thin dispatch in Program.cs.
+    // Only src/Examen.Cli/Program.cs may reference Examen.Mcp, must never call Console.Write* or reference
+    // Spectre.Console, and no other file in src/Examen.Cli/ may reference Examen.Mcp or ModelContextProtocol.
+    [Fact]
+    public void ExamenCli_OnlyProgramCsMayReferenceExamenMcp_AndProgramNeverWritesToStdoutOrUsesSpectre()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var cliDir = Path.Combine(repoRoot, "src", "Examen.Cli");
+        Assert.True(Directory.Exists(cliDir), $"Expected Examen.Cli directory at '{cliDir}'.");
+
+        var sourceFiles = GetSourceFiles(cliDir);
+        Assert.NotEmpty(sourceFiles);
+
+        var programPath = Path.Combine(cliDir, "Program.cs");
+        Assert.True(File.Exists(programPath), $"Expected Program.cs at '{programPath}'.");
+
+        var programContent = File.ReadAllText(programPath);
+        Assert.Contains("Examen.Mcp", programContent, StringComparison.Ordinal);
+        Assert.Contains("ExamenMcpHostBuilder", programContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Spectre.Console", programContent, StringComparison.OrdinalIgnoreCase);
+
+        var consoleWritePattern = new System.Text.RegularExpressions.Regex(
+            @"(?<![\w.])(?:global::)?(?:System\s*\.\s*)?Console\s*\.\s*Write(?:Line)?\b"
+            + @"|\busing\s+static\s+(?:global::)?System\s*\.\s*Console\s*;",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1));
+
+        Assert.False(
+            consoleWritePattern.IsMatch(programContent),
+            "src/Examen.Cli/Program.cs must never call Console.Write* or import static System.Console.");
+
+        var violations = new List<string>();
+        foreach (var file in sourceFiles)
+        {
+            var relativePath = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
+            if (string.Equals(relativePath, "src/Examen.Cli/Program.cs", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var lines = File.ReadAllLines(file);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var trimmed = lines[i].Trim();
+                if (trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (ContainsNamespaceToken(trimmed, "Examen.Mcp")
+                    || ContainsNamespaceToken(trimmed, "ModelContextProtocol"))
+                {
+                    violations.Add($"{relativePath}:{i + 1}: forbidden MCP reference ({trimmed}).");
+                }
+            }
+        }
+
+        Assert.True(
+            violations.Count == 0,
+            "Only src/Examen.Cli/Program.cs may reference Examen.Mcp:" + Environment.NewLine
+            + string.Join(Environment.NewLine, violations));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Examen.Agents.Providers;
 using Examen.Cli.Commands;
 using Examen.Core.Domain;
@@ -25,11 +26,13 @@ public sealed class ExamenCliApp
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly Func<LlmProviderOptions, IChatClient> _chatClientFactory;
     private readonly TimeSpan _progressInterval;
+    private readonly Func<string> _getCurrentDirectory;
 
     public ExamenCliApp(
         Func<string, string?>? getEnvironmentVariable = null,
         Func<LlmProviderOptions, IChatClient>? chatClientFactory = null,
-        TimeSpan? progressInterval = null)
+        TimeSpan? progressInterval = null,
+        Func<string>? getCurrentDirectory = null)
     {
         var effectiveInterval = progressInterval ?? DefaultProgressInterval;
         if (effectiveInterval <= TimeSpan.Zero)
@@ -40,6 +43,7 @@ public sealed class ExamenCliApp
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         _chatClientFactory = chatClientFactory ?? LlmChatClientRegistry.CreateDefault().Create;
         _progressInterval = effectiveInterval;
+        _getCurrentDirectory = getCurrentDirectory ?? Directory.GetCurrentDirectory;
     }
 
     public Task<int> RunAsync(
@@ -66,19 +70,12 @@ public sealed class ExamenCliApp
             stdin,
             _getEnvironmentVariable,
             _chatClientFactory,
-            _progressInterval);
+            _progressInterval,
+            _getCurrentDirectory);
 
         try
         {
-            var command = CliArgumentParser.Parse(args);
-            if (command.Name == "help" || command.HasFlag("help"))
-            {
-                CliHelpWriter.Write(stdout);
-                return CliExitCodes.Success;
-            }
-
-            using var telemetryHost = ExamenTelemetryHost.StartIfConfigured(_getEnvironmentVariable);
-            return await DispatchCommandAsync(command, commandContext, cancellationToken).ConfigureAwait(false);
+            return await ExecuteCoreAsync(args, commandContext, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is CliUsageException or ExamenInputValidationException)
         {
@@ -131,12 +128,35 @@ public sealed class ExamenCliApp
         }
     }
 
+    private async Task<int> ExecuteCoreAsync(
+        string[] args,
+        CliCommandContext commandContext,
+        CancellationToken cancellationToken)
+    {
+        var command = CliArgumentParser.Parse(args);
+        if (command.Name == "help" || command.HasFlag("help"))
+        {
+            CliHelpWriter.Write(commandContext.Stdout);
+            return CliExitCodes.Success;
+        }
+
+        if (command.Name == "version" || command.HasFlag("version"))
+        {
+            await commandContext.Stdout.WriteLineAsync(ResolveVersionString()).ConfigureAwait(false);
+            return CliExitCodes.Success;
+        }
+
+        using var telemetryHost = ExamenTelemetryHost.StartIfConfigured(_getEnvironmentVariable);
+        return await DispatchCommandAsync(command, commandContext, cancellationToken).ConfigureAwait(false);
+    }
+
     private static Task<int> DispatchCommandAsync(
         ParsedCommand command,
         CliCommandContext context,
         CancellationToken cancellationToken) =>
         command.Name switch
         {
+            "setup" => SetupCommandHandler.ExecuteSetupAsync(command, context, cancellationToken),
             "grill" => GrillCommandHandler.ExecuteGrillAsync(command, context, cancellationToken),
             "revise-spec" => GrillCommandHandler.ExecuteReviseSpecAsync(command, context, cancellationToken),
             "init" => WorkItemLifecycleCommandHandler.ExecuteInitAsync(command, context, cancellationToken),
@@ -147,7 +167,20 @@ public sealed class ExamenCliApp
             "accept" => WorkItemLifecycleCommandHandler.ExecuteAcceptAsync(command, context, cancellationToken),
             "request-changes" => WorkItemLifecycleCommandHandler.ExecuteRequestChangesAsync(command, context, cancellationToken),
             "resume" => WorkItemLifecycleCommandHandler.ExecuteResumeAsync(command, context, cancellationToken),
+            "reopen-spec" => WorkItemLifecycleCommandHandler.ExecuteReopenSpecAsync(command, context, cancellationToken),
             "reject" => WorkItemLifecycleCommandHandler.ExecuteRejectAsync(command, context, cancellationToken),
             _ => throw new CliUsageException($"Unknown command '{command.Name}'. Run with '--help' for usage.")
         };
+
+    private static string ResolveVersionString()
+    {
+        var assembly = typeof(ExamenCliApp).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            return informational;
+        }
+
+        return assembly.GetName().Version?.ToString() ?? "0.0.0";
+    }
 }

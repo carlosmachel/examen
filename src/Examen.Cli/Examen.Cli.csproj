@@ -15,10 +15,13 @@
     <ProjectReference Include="..\Examen.Infrastructure\Examen.Infrastructure.csproj" />
     <ProjectReference Include="..\Examen.Agents\Examen.Agents.csproj" />
     <ProjectReference Include="..\Examen.Orchestrator\Examen.Orchestrator.csproj" />
+    <ProjectReference Include="..\Examen.Mcp\Examen.Mcp.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <AssemblyName>examen</AssemblyName>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

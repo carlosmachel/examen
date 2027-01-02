@@ -51,7 +51,7 @@ public sealed class ExamenMcpServerTests : IDisposable
     }
 
     [Fact]
-    public async Task McpProtocol_ExposesAll13Tools_2Prompts_2Resources_AndEnforcesHitlOverJsonRpc()
+    public async Task McpProtocol_ExposesAll14Tools_2Prompts_2Resources_AndEnforcesHitlOverJsonRpc()
     {
         InitializeCleanDotNetGitRepo(_repoRoot, withLargeOutputApp: false);
 
@@ -94,7 +94,8 @@ public sealed class ExamenMcpServerTests : IDisposable
                 "examen_reject",
                 "examen_run_start",
                 "examen_run_status",
-                "examen_run_cancel"
+                "examen_run_cancel",
+                "examen_reopen_spec"
             ];
 
             Assert.Equal(expectedTools.Length, toolByName.Count);
@@ -106,6 +107,9 @@ public sealed class ExamenMcpServerTests : IDisposable
             Assert.True(toolByName["examen_approve_spec"].ProtocolTool.Annotations?.DestructiveHint);
             Assert.True(toolByName["examen_accept"].ProtocolTool.Annotations?.DestructiveHint);
             Assert.True(toolByName["examen_reject"].ProtocolTool.Annotations?.DestructiveHint);
+            Assert.True(toolByName["examen_reopen_spec"].ProtocolTool.Annotations?.DestructiveHint);
+            Assert.False(toolByName["examen_reopen_spec"].ProtocolTool.Annotations?.ReadOnlyHint);
+            Assert.False(toolByName["examen_reopen_spec"].ProtocolTool.Annotations?.OpenWorldHint);
             Assert.True(toolByName["examen_request_changes"].ProtocolTool.Annotations?.DestructiveHint);
             Assert.True(toolByName["examen_resume"].ProtocolTool.Annotations?.DestructiveHint);
             Assert.True(toolByName["examen_status"].ProtocolTool.Annotations?.ReadOnlyHint);
@@ -158,6 +162,7 @@ public sealed class ExamenMcpServerTests : IDisposable
             var acceptanceText = Assert.IsType<TextContentBlock>(acceptancePrompt.Messages[0].Content).Text;
             Assert.Contains("examen_smoke_test", acceptanceText);
             Assert.Contains("humanApprovalConfirmed: true", acceptanceText);
+            Assert.Contains("examen_reopen_spec", acceptanceText);
 
             var resources = await client.ListResourcesAsync();
             var resourceUris = resources.Select(static r => r.Uri).ToHashSet(StringComparer.Ordinal);
@@ -168,6 +173,7 @@ public sealed class ExamenMcpServerTests : IDisposable
             var templateText = Assert.IsType<TextResourceContents>(templateRes.Contents[0]).Text;
             Assert.Contains("Spec Template", templateText);
             Assert.Contains("ADR Template", templateText);
+            Assert.Contains("ADR is optional", templateText);
 
             var rulesRes = await client.ReadResourceAsync(ExamenMcpResources.WorkflowRulesUri);
             var rulesText = Assert.IsType<TextResourceContents>(rulesRes.Contents[0]).Text;
@@ -186,6 +192,43 @@ public sealed class ExamenMcpServerTests : IDisposable
                     ["artifacts"] = new { specPath = "docs/specs/wi-rpc-01.md", adrPath = "docs/adr/wi-rpc-01.md" }
                 });
             Assert.False(initResult.IsError ?? false);
+
+            var specOnlyInit = await client.CallToolAsync(
+                "examen_init",
+                new Dictionary<string, object?>
+                {
+                    ["workspacePath"] = _repoRoot,
+                    ["stateDir"] = _stateDir,
+                    ["workItemId"] = "WI-RPC-SPEC-ONLY",
+                    ["title"] = "Spec-only RPC item",
+                    ["artifacts"] = new { specPath = "docs/specs/wi-rpc-spec-only.md" }
+                });
+            Assert.False(specOnlyInit.IsError ?? false);
+
+            var specOnlyStatus = await client.CallToolAsync(
+                "examen_status",
+                new Dictionary<string, object?>
+                {
+                    ["stateDir"] = _stateDir,
+                    ["workItemId"] = "WI-RPC-SPEC-ONLY"
+                });
+            Assert.False(specOnlyStatus.IsError ?? false);
+            using (var statusJson = JsonDocument.Parse(Assert.IsType<TextContentBlock>(specOnlyStatus.Content[0]).Text))
+            {
+                Assert.False(statusJson.RootElement.TryGetProperty("adrPath", out _));
+            }
+
+            var traversalInit = await client.CallToolAsync(
+                "examen_init",
+                new Dictionary<string, object?>
+                {
+                    ["workspacePath"] = _repoRoot,
+                    ["stateDir"] = _stateDir,
+                    ["workItemId"] = "WI-RPC-ADR-TRAVERSAL",
+                    ["title"] = "Invalid ADR path",
+                    ["artifacts"] = new { specPath = "docs/specs/wi-rpc-invalid.md", adrPath = "../outside.md" }
+                });
+            Assert.True(traversalInit.IsError);
 
             var blockedApprove = await client.CallToolAsync(
                 "examen_approve_spec",

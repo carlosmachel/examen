@@ -177,20 +177,158 @@ public sealed class WorkItemContextFsmTests
         Assert.Equal("Include legend in Mermaid output.", item.LastFailureReason);
     }
 
-    [Fact]
-    public void Reject_IsAllowedAtHumanGatesAndForbiddenDuringAutonomousExecution()
+    [Theory]
+    [InlineData(WorkItemState.Implementing)]
+    [InlineData(WorkItemState.Verifying)]
+    [InlineData(WorkItemState.Reviewing)]
+    public void ReopenSpec_ResetsHITL1StateAndPreservesArtifactsAndExecutionContext(WorkItemState state)
     {
-        var item = WorkItemContext.Create("WI-107", "Reject check");
-        item.SubmitForSpecApproval("docs/specs/wi-107.md", "docs/adr/001.md");
+        var item = WorkItemContext.Create("WI-REOPEN", "Reopen spec", maxAttempts: 3);
+        item.SubmitForSpecApproval(" docs/spec.md ", "  ", occurredAtUtc: FixedTime);
+        item.ApproveSpec(occurredAtUtc: FixedTime.AddMinutes(1));
+        item.RecordExecutionTelemetry(new ExecutionTelemetryRecord(
+            ExecutionStage.Implementing,
+            0,
+            FixedTime,
+            10,
+            true));
+        var isolation = new WorkspaceIsolationInfo("/repo", "/state/worktrees/WI-REOPEN", "examen/WI-REOPEN", "base", IsActive: true);
+        item.AttachWorkspaceIsolation(isolation);
+        item.BeginVerification(occurredAtUtc: FixedTime.AddMinutes(2));
+        item.RecordVerificationFailure("first failure", occurredAtUtc: FixedTime.AddMinutes(3));
+        if (state != WorkItemState.Implementing)
+        {
+            item.BeginVerification(occurredAtUtc: FixedTime.AddMinutes(4));
+        }
+
+        if (state == WorkItemState.Reviewing)
+        {
+            item.BeginReview(ValidEvidence(), occurredAtUtc: FixedTime.AddMinutes(5));
+        }
+
+        var priorHistoryCount = item.TransitionHistory.Count;
+        var priorExecutionHistory = item.ExecutionHistory.ToArray();
+
+        item.ReopenSpec("  Revisit acceptance criteria  ", "  human  ", FixedTime.AddMinutes(6));
+
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, item.State);
+        Assert.Equal(0, item.FailedAttemptCount);
+        Assert.False(item.IsSpecApproved);
+        Assert.Null(item.Evidence);
+        Assert.Equal("Revisit acceptance criteria", item.LastFailureReason);
+        Assert.Equal("docs/spec.md", item.SpecPath);
+        Assert.Null(item.AdrPath);
+        Assert.Equal(isolation, item.WorkspaceIsolation);
+        Assert.Equal(priorExecutionHistory, item.ExecutionHistory);
+        Assert.False(item.CanReopenSpec);
+        Assert.Equal(priorHistoryCount + 1, item.TransitionHistory.Count);
+        var transition = item.TransitionHistory[^1];
+        Assert.Equal(state, transition.From);
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, transition.To);
+        Assert.Equal("human", transition.Actor);
+        Assert.Contains(state.ToString(), transition.Reason, StringComparison.Ordinal);
+        Assert.Contains("Revisit acceptance criteria", transition.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(WorkItemState.Draft)]
+    [InlineData(WorkItemState.AwaitingSpecApproval)]
+    [InlineData(WorkItemState.EscalatedToHuman)]
+    [InlineData(WorkItemState.AwaitingAcceptance)]
+    [InlineData(WorkItemState.Accepted)]
+    [InlineData(WorkItemState.Rejected)]
+    public void ReopenSpec_RejectsStatesOutsideAutonomousExecution(WorkItemState state)
+    {
+        var item = WorkItemContext.FromSnapshot(
+            WorkItemContext.Create("WI-REOPEN-INVALID", "Invalid reopen").ToSnapshot() with { State = state });
+
+        Assert.False(item.CanReopenSpec);
+        Assert.Throws<InvalidStateTransitionException>(() => item.ReopenSpec("try again"));
+        Assert.Equal(state, item.State);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void ReopenSpec_RejectsBlankReasonWithoutMutation(string? reason)
+    {
+        var item = WorkItemContext.Create("WI-REOPEN-BLANK", "Blank reopen");
+        item.SubmitForSpecApproval("docs/spec.md");
         item.ApproveSpec();
 
-        Assert.Throws<InvalidStateTransitionException>(() => item.Reject("Cannot reject mid-loop"));
-
-        item.BeginVerification();
-        item.RecordVerificationSuccess(ValidEvidence());
-        item.Reject("Out of scope for release", "carlos");
-
-        Assert.Equal(WorkItemState.Rejected, item.State);
-        Assert.True(item.IsTerminal);
+        Assert.Throws<ArgumentException>(() => item.ReopenSpec(reason!));
+        Assert.Equal(WorkItemState.Implementing, item.State);
+        Assert.True(item.IsSpecApproved);
+        Assert.Null(item.LastFailureReason);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void SubmitAndApproveSpec_AcceptsMissingAdrButStillRequiresSpec(string? adrPath)
+    {
+        var item = WorkItemContext.Create("WI-SPEC-ONLY", "Spec only");
+        item.SubmitForSpecApproval(" docs/spec.md ", adrPath);
+
+        Assert.Equal("docs/spec.md", item.SpecPath);
+        Assert.Null(item.AdrPath);
+        Assert.Contains("Spec", item.TransitionHistory[^1].Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("ADR ('", item.TransitionHistory[^1].Reason, StringComparison.Ordinal);
+
+        item.ApproveSpec();
+        Assert.Equal(WorkItemState.Implementing, item.State);
+        Assert.Contains("approved Spec;", item.TransitionHistory[^1].Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ApproveSpec_StillRejectsMissingSpecPath()
+    {
+        var item = WorkItemContext.FromSnapshot(
+            WorkItemContext.Create("WI-NO-SPEC", "Missing spec").ToSnapshot() with
+            {
+                State = WorkItemState.AwaitingSpecApproval,
+                IsSpecApproved = false,
+                SpecPath = null
+            });
+
+        Assert.Throws<InvalidStateTransitionException>(() => item.ApproveSpec());
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, item.State);
+    }
+
+    [Fact]
+    public void Reject_IsAllowedAtEveryCanRejectStateAndForbiddenAtTerminalOrDraftStates()
+    {
+        WorkItemState[] rejectable =
+        [
+            WorkItemState.AwaitingSpecApproval,
+            WorkItemState.Implementing,
+            WorkItemState.Verifying,
+            WorkItemState.Reviewing,
+            WorkItemState.EscalatedToHuman,
+            WorkItemState.AwaitingAcceptance
+        ];
+        foreach (var state in rejectable)
+        {
+            var item = CreateInState(state);
+            Assert.True(item.CanReject);
+
+            item.Reject("Out of scope for release", "carlos");
+
+            Assert.Equal(WorkItemState.Rejected, item.State);
+            Assert.True(item.IsTerminal);
+        }
+
+        foreach (var state in new[] { WorkItemState.Draft, WorkItemState.Accepted, WorkItemState.Rejected })
+        {
+            var item = CreateInState(state);
+            Assert.False(item.CanReject);
+            Assert.Throws<InvalidStateTransitionException>(() => item.Reject("Cannot reject here"));
+            Assert.Equal(state, item.State);
+        }
+    }
+
+    private static WorkItemContext CreateInState(WorkItemState state) =>
+        WorkItemContext.FromSnapshot(
+            WorkItemContext.Create("WI-REJECT", "Reject check").ToSnapshot() with { State = state });
 }

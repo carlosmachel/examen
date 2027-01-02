@@ -15,14 +15,15 @@ internal static class WorkItemLifecycleCommandHandler
         command.EnsureOnlyAllowed(
             ["workspace", "state-dir", "id", "title", "spec", "adr", "target", "max-attempts", "actor"]);
 
+        var planes = CliCommandSupport.ResolvePlanes(command, context);
         var request = new InitWorkItemRequest
         {
-            WorkspacePath = command.GetRequiredOption("workspace"),
-            StateDir = command.GetRequiredOption("state-dir"),
+            WorkspacePath = planes.WorkspaceRoot,
+            StateDir = planes.StateRoot,
             WorkItemId = command.GetRequiredOption("id"),
             Title = command.GetRequiredOption("title"),
             SpecPath = command.GetRequiredOption("spec"),
-            AdrPath = command.GetRequiredOption("adr"),
+            AdrPath = command.GetOptionalOption("adr"),
             RawTargets = command.GetOptionValues("target"),
             MaxAttempts = command.GetOptionalPositiveInt("max-attempts") ?? WorkItemContext.DefaultMaxAttempts,
             Actor = command.GetOptionalOption("actor") ?? "human"
@@ -45,10 +46,10 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "actor"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id", "actor"]);
 
         var item = await AppService.ApproveSpecAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             command.GetOptionalOption("actor") ?? "human",
             cancellationToken).ConfigureAwait(false);
@@ -62,12 +63,18 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id"], ["json"]);
 
         var item = await AppService.GetStatusAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             cancellationToken).ConfigureAwait(false);
+
+        if (command.HasFlag("json"))
+        {
+            await CliJsonOutput.WriteStatusJsonAsync(context.Stdout, item).ConfigureAwait(false);
+            return CliExitCodes.Success;
+        }
 
         var renderer = new CliConsoleRenderer(context.Stdout, context.Stderr);
         await renderer.WriteStatusAsync(item).ConfigureAwait(false);
@@ -79,13 +86,20 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id"], ["stat"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id"], ["stat", "json"]);
 
+        var statOnly = command.HasFlag("stat");
         var outcome = await AppService.GetDiffAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
-            command.HasFlag("stat"),
+            statOnly,
             cancellationToken).ConfigureAwait(false);
+
+        if (command.HasFlag("json"))
+        {
+            await CliJsonOutput.WriteDiffJsonAsync(context.Stdout, outcome, statOnly).ConfigureAwait(false);
+            return CliExitCodes.Success;
+        }
 
         await context.Stdout.WriteLineAsync(outcome.DiffOutput).ConfigureAwait(false);
         return CliExitCodes.Success;
@@ -96,10 +110,10 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "actor"], ["merge"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id", "actor"], ["merge"]);
 
         var outcome = await AppService.AcceptAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             command.HasFlag("merge"),
             command.GetOptionalOption("actor") ?? "human",
@@ -114,10 +128,10 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "feedback", "actor"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id", "feedback", "actor"]);
 
         var item = await AppService.RequestChangesAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             command.GetRequiredOption("feedback"),
             command.GetOptionalOption("actor") ?? "human",
@@ -132,10 +146,10 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "guidance", "actor"], ["return-to-spec"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id", "guidance", "actor"], ["return-to-spec"]);
 
         var item = await AppService.ResumeAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             command.GetRequiredOption("guidance"),
             command.HasFlag("return-to-spec"),
@@ -151,10 +165,10 @@ internal static class WorkItemLifecycleCommandHandler
         CliCommandContext context,
         CancellationToken cancellationToken)
     {
-        command.EnsureOnlyAllowed(["state-dir", "id", "reason", "actor"]);
+        command.EnsureOnlyAllowed(["workspace", "state-dir", "id", "reason", "actor"]);
 
         var outcome = await AppService.RejectAsync(
-            command.GetRequiredOption("state-dir"),
+            CliCommandSupport.ResolveStateDir(command, context),
             command.GetRequiredOption("id"),
             command.GetRequiredOption("reason"),
             command.GetOptionalOption("actor") ?? "human",
@@ -166,6 +180,39 @@ internal static class WorkItemLifecycleCommandHandler
             await context.Stdout.WriteLineAsync(
                 $"  Rolled back isolated worktree and deleted branch '{outcome.RolledBackBranch}'.")
                 .ConfigureAwait(false);
+        }
+
+        return CliExitCodes.Success;
+    }
+
+    public static async Task<int> ExecuteReopenSpecAsync(
+        ParsedCommand command,
+        CliCommandContext context,
+        CancellationToken cancellationToken)
+    {
+        command.EnsureOnlyAllowed(
+            ["workspace", "state-dir", "id", "reason", "actor"],
+            ["discard-worktree"]);
+
+        var outcome = await AppService.ReopenSpecAsync(
+            CliCommandSupport.ResolveStateDir(command, context),
+            command.GetRequiredOption("id"),
+            command.GetRequiredOption("reason"),
+            command.HasFlag("discard-worktree"),
+            command.GetOptionalOption("actor") ?? "human",
+            cancellationToken).ConfigureAwait(false);
+
+        await context.Stdout.WriteLineAsync(
+            $"Reopened spec for '{outcome.WorkItem.Id}'. New state: '{outcome.WorkItem.State}'.").ConfigureAwait(false);
+        if (outcome.DiscardedBranch is not null)
+        {
+            await context.Stdout.WriteLineAsync(
+                $"  Discarded isolated worktree and deleted branch '{outcome.DiscardedBranch}'. Source Spec/ADR files were preserved.")
+                .ConfigureAwait(false);
+        }
+        else if (outcome.WorkItem.WorkspaceIsolation is { IsActive: true })
+        {
+            await context.Stdout.WriteLineAsync("  Preserved the active isolated worktree and branch.").ConfigureAwait(false);
         }
 
         return CliExitCodes.Success;
