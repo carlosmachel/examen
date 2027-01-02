@@ -171,6 +171,7 @@ public sealed class ExamenMcpServerTests : IDisposable
 
             var templateRes = await client.ReadResourceAsync(ExamenMcpResources.GrillSpecTemplateUri);
             var templateText = Assert.IsType<TextResourceContents>(templateRes.Contents[0]).Text;
+            Assert.Equal(ExamenGuideTemplates.ReadGrillSpecTemplate(), templateText);
             Assert.Contains("Spec Template", templateText);
             Assert.Contains("ADR Template", templateText);
             Assert.Contains("ADR is optional", templateText);
