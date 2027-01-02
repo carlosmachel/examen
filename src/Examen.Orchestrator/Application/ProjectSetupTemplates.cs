@@ -8,10 +8,14 @@ internal static class ProjectSetupTemplates
     public const string AgyPluginManifestPath = ".agents/plugins/examen/plugin.json";
     public const string AgyRulesPath = ".agents/plugins/examen/rules/AGENTS.md";
     public const string AgySkillPath = ".agents/plugins/examen/skills/examen-cli/SKILL.md";
+    public const string AgyGrillSkillPath = ".agents/plugins/examen/skills/examen-grill/SKILL.md";
     public const string ClaudeSkillPath = ".claude/skills/examen-cli/SKILL.md";
+    public const string ClaudeGrillSkillPath = ".claude/skills/examen-grill/SKILL.md";
     public const string OpenCodeSkillPath = ".opencode/skills/examen-cli/SKILL.md";
+    public const string OpenCodeGrillSkillPath = ".opencode/skills/examen-grill/SKILL.md";
     public const string CopilotInstructionsPath = ".github/copilot-instructions.md";
     public const string CopilotSkillPath = ".github/skills/examen-cli/SKILL.md";
+    public const string CopilotGrillSkillPath = ".github/skills/examen-grill/SKILL.md";
     public const string AgyMcpConfigPath = ".agents/plugins/examen/mcp_config.json";
     public const string ClaudeMcpConfigPath = ".mcp.json";
     public const string OpenCodeMcpConfigPath = ".opencode/opencode.json";
@@ -23,7 +27,7 @@ internal static class ProjectSetupTemplates
     private const string SharedSkillMarkdown = """
         ---
         name: examen-cli
-        description: Drive Examen's deterministic FSM workflow (Grill -> HITL 1 -> Run -> HITL 2) using the portable `examen` CLI. Use whenever the user asks to "use Examen to implement ...", grill an idea, run a work item, inspect diff/status, or approve/accept/reject work.
+        description: Drive Examen's deterministic workflow using the portable CLI. Use when asked to use Examen, run a work item, inspect diff/status, or handle human decisions.
         ---
 
         # Examen CLI Workflow Skill
@@ -36,19 +40,12 @@ internal static class ProjectSetupTemplates
 
         When the user asks *"Use Examen to implement X"*:
         1. Choose the next sequential work-item ID automatically (for example `WI-001`, or increment past existing files in `docs/specs/` such as `WI-002`, `WI-003`). Do not require the user to invent internal IDs unless they specify one.
-        2. Run an interactive **Grill** first so requirements, acceptance criteria, and edge cases are grounded in the repository before writing code:
-           ```bash
-           examen grill --id WI-001 --title "<concise title>" --idea "<user request>"
-           ```
-           Present each round of Grill questions to the user verbatim and pass their answers on `stdin` until Examen emits `AwaitingSpecApproval` and writes the Spec and ADR.
-        3. If the user asks to adjust the draft before approval, run:
-           ```bash
-           examen revise-spec --id WI-001 --feedback "<requested changes>"
-           ```
+        2. Use the `examen-grill` skill by default for host-agent discovery and Spec revision. It writes the required Spec and optional ADR, registers new work, and stops at `AwaitingSpecApproval`.
+        3. `examen grill` and `examen revise-spec` remain standalone terminal commands for direct human use without a host agent.
 
         ## 2. Mandatory Human-in-the-Loop Gate 1 (`AwaitingSpecApproval`)
 
-        - Never run `examen approve-spec` without explicit human approval after presenting the generated Spec and ADR paths.
+        - Never run `examen approve-spec` without explicit human approval after presenting the generated Spec and optional ADR paths.
         - Once the human explicitly approves, run:
           ```bash
           examen approve-spec --id WI-001 --actor human
@@ -78,10 +75,29 @@ internal static class ProjectSetupTemplates
           - Roll back worktree & branch cleanly: `examen reject --id WI-001 --reason "<reason>" --actor human`
         """;
 
+    private static readonly string SharedGrillSkillMarkdown = """
+        ---
+        name: examen-grill
+        description: Discover and revise Examen work item requirements with the user, then present the Spec and optional ADR at HITL Checkpoint 1.
+        ---
+
+        # Examen Grill Workflow
+
+        Human confirmation is a behavioral convention, not a technical authorization check. Obtain explicit human confirmation before each `approve-spec`, `accept`, `request-changes`, `resume`, `reopen-spec`, or `reject` invocation. An agent with sufficient CLI and state access can bypass these instructions. The CLI `actor` value is a caller-supplied audit label, not proof of human identity or approval.
+
+        1. Before asking any question, inspect the target repository read-only: its structure, existing ADRs, `AGENTS.md`, and `docs/CODING-STANDARDS.md` when present. Do not ask for facts already in the repository.
+        2. Resolve requirements, scope, edge cases, and acceptance criteria. Ask at most one short, atomic question per turn in the user's language, offering a recommended default.
+        3. Write the required Spec at `docs/specs/<id>.md`. Write an optional ADR at `docs/adr/<id>.md` only for durable architectural decisions, contracts, boundaries, and trade-offs, without brittle source line numbers or private implementation details. Follow the canonical template below.
+        4. For a new work item, register it using `examen init --id <id> --title "<title>" --spec <rel> [--adr <rel>]`, omitting `--adr` when no ADR is included.
+        5. For a work item already in `AwaitingSpecApproval`, including after `reopen-spec`, revise its workspace Spec and optional ADR directly and re-present them for approval. Do not re-run `examen init` or drive `examen revise-spec` over `stdin`.
+        6. Stop at HITL Checkpoint 1. Present the Spec path, optional ADR path, and a concise summary for human approval. Never run human-decision commands autonomously.
+
+        """ + "\n\n" + ExamenGuideTemplates.ReadGrillSpecTemplate();
+
     private const string SharedRulesMarkdown = """
         # Examen Repository Agent Rules
 
-        - Drive Examen workflows through the portable `examen` CLI (`examen grill`, `examen approve-spec`, `examen run`, `examen status --json`, `examen diff`, `examen accept`).
+        - Use the `examen-grill` skill for discovery and the `examen-cli` skill for the portable CLI workflow.
         - Never hardcode machine-specific `--workspace` or `--state-dir` paths in repository files or agent configurations.
         - Respect human-decision actions (`approve-spec`, `accept`, `request-changes`, `resume`, `reopen-spec`, and `reject`): never call them without explicit human confirmation.
         - Never edit files manually inside Examen's isolated Git worktrees (`~/.examen/states/.../worktrees/...`).
@@ -97,7 +113,8 @@ internal static class ProjectSetupTemplates
             "rules/AGENTS.md"
           ],
           "skills": [
-            "skills/examen-cli"
+            "skills/examen-cli",
+            "skills/examen-grill"
           ]
         }
         """;
@@ -105,8 +122,8 @@ internal static class ProjectSetupTemplates
     private const string OpenCodeSkillMarkdown = SharedSkillMarkdown;
 
     private const string CopilotInstructionsMarkdown = """
-        Use the Examen workflow Skill in `.github/skills/examen-cli/SKILL.md` whenever asked to use Examen.
-        Follow its explicit human-confirmation requirements for human-decision commands. Those instructions
+        Use `.github/skills/examen-grill/SKILL.md` for Examen discovery and `.github/skills/examen-cli/SKILL.md` for the workflow.
+        Follow their explicit human-confirmation requirements for human-decision commands. Those instructions
         are a behavioral convention, not a technical authorization check.
         """;
 
@@ -127,7 +144,8 @@ internal static class ProjectSetupTemplates
             [
                 new(RelativePath: AgyPluginManifestPath, Content: AgyPluginJson),
                 new(RelativePath: AgyRulesPath, Content: SharedRulesMarkdown),
-                new(RelativePath: AgySkillPath, Content: SharedSkillMarkdown)
+                new(RelativePath: AgySkillPath, Content: SharedSkillMarkdown),
+                new(RelativePath: AgyGrillSkillPath, Content: SharedGrillSkillMarkdown)
             ],
             McpConfig: McpConfigMergeStrategy.StandardMcpServers(
                 path: AgyMcpConfigPath,
@@ -136,7 +154,11 @@ internal static class ProjectSetupTemplates
     private static AgentClientProfile CreateClaudeCodeProfile() =>
         new(
             Id: AgentClientId.Claude,
-            Assets: [new(RelativePath: ClaudeSkillPath, Content: SharedSkillMarkdown)],
+            Assets:
+            [
+                new(RelativePath: ClaudeSkillPath, Content: SharedSkillMarkdown),
+                new(RelativePath: ClaudeGrillSkillPath, Content: SharedGrillSkillMarkdown)
+            ],
             McpConfig: McpConfigMergeStrategy.StandardMcpServers(
                 path: ClaudeMcpConfigPath,
                 server: McpServerDefinition.WithoutType(command: "examen", arguments: ["mcp"])));
@@ -144,7 +166,11 @@ internal static class ProjectSetupTemplates
     private static AgentClientProfile CreateOpenCodeProfile() =>
         new(
             Id: AgentClientId.OpenCode,
-            Assets: [new(RelativePath: OpenCodeSkillPath, Content: OpenCodeSkillMarkdown)],
+            Assets:
+            [
+                new(RelativePath: OpenCodeSkillPath, Content: OpenCodeSkillMarkdown),
+                new(RelativePath: OpenCodeGrillSkillPath, Content: SharedGrillSkillMarkdown)
+            ],
             McpConfig: McpConfigMergeStrategy.OpenCodeV2(
                 path: OpenCodeMcpConfigPath,
                 server: McpServerDefinition.Local(command: "examen", arguments: ["mcp"]),
@@ -162,7 +188,8 @@ internal static class ProjectSetupTemplates
             Assets:
             [
                 new(RelativePath: CopilotInstructionsPath, Content: CopilotInstructionsMarkdown),
-                new(RelativePath: CopilotSkillPath, Content: SharedSkillMarkdown)
+                new(RelativePath: CopilotSkillPath, Content: SharedSkillMarkdown),
+                new(RelativePath: CopilotGrillSkillPath, Content: SharedGrillSkillMarkdown)
             ],
             McpConfig: McpConfigMergeStrategy.StandardMcpServers(
                 path: CopilotMcpConfigPath,

@@ -5,6 +5,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Application\Guides\grill-spec-template.md" LogicalName="Examen.Orchestrator.Application.Guides.grill-spec-template.md" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Examen.Core\Examen.Core.csproj" />
     <ProjectReference Include="..\Examen.Infrastructure\Examen.Infrastructure.csproj" />
     <ProjectReference Include="..\Examen.Agents\Examen.Agents.csproj" />

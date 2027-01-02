@@ -1,10 +1,9 @@
 using System.ComponentModel;
+using Examen.Orchestrator.Application;
 using ModelContextProtocol.Server;
 
 namespace Examen.Mcp.Resources;
 
-// Guide bodies live as versioned markdown files embedded in this assembly (Guides/<name>.md);
-// each resource URI is derived from the same guide name so URI and content cannot drift apart.
 [McpServerResourceType]
 public static class ExamenMcpResources
 {
@@ -23,7 +22,7 @@ public static class ExamenMcpResources
         Title = "Examen Grill Spec & ADR Template",
         MimeType = "text/markdown")]
     [Description("Official Spec and ADR markdown templates and Grill readiness criteria for Examen HITL Checkpoint 1.")]
-    public static string GetGrillSpecTemplate() => EmbeddedGuideReader.Read(GrillSpecTemplateName);
+    public static string GetGrillSpecTemplate() => ExamenGuideTemplates.ReadGrillSpecTemplate();
 
     [McpServerResource(
         UriTemplate = WorkflowRulesUri,
