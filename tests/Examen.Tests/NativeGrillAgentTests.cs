@@ -184,6 +184,74 @@ public sealed class NativeGrillAgentTests : IDisposable
     }
 
     [Fact]
+    public async Task RunTurnAsync_SpecOnlyRequestAcceptsMissingAdrAndAlwaysReturnsNullAdr()
+    {
+        string? capturedInstructions = null;
+        string? capturedPrompt = null;
+        var fakeClient = new ScriptedFakeChatClient(
+        [
+            (messages, options, _) =>
+            {
+                capturedInstructions = options?.Instructions;
+                capturedPrompt = string.Join("\n", messages.Select(message => message.Text));
+                return Task.FromResult(new ChatResponse(new ChatMessage(
+                    ChatRole.Assistant,
+                    """{ "status": "ready_to_draft", "spec_markdown": "# Required Spec", "summary": "Spec only" }""")));
+            }
+        ]);
+
+        var agent = new NativeGrillAgent(fakeClient, new SafePathGuard(_workspaceRoot));
+        var result = await agent.RunTurnAsync(new GrillSessionRequest(
+            "WI-NO-ADR",
+            "Tactical change",
+            "Implement a small behavior.",
+            [],
+            RoundNumber: 1,
+            MaxRounds: 1,
+            ForceFinalize: true,
+            IncludeAdr: false));
+
+        Assert.Equal(GrillTurnStatus.ReadyToDraft, result.Status);
+        Assert.Equal("# Required Spec", result.Draft!.SpecMarkdown);
+        Assert.Null(result.Draft.AdrMarkdown);
+        Assert.NotNull(capturedInstructions);
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("IncludeAdr", capturedInstructions);
+        Assert.Contains("durable", capturedInstructions, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("omit \"adr_markdown\"", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_SpecOnlyRequestIgnoresUnsolicitedAdrMarkdown()
+    {
+        const string response = """
+            {
+              "status": "ready_to_draft",
+              "spec_markdown": "# Required Spec",
+              "adr_markdown": "# Unsolicited ADR",
+              "summary": "Spec only"
+            }
+            """;
+        var fakeClient = new ScriptedFakeChatClient(
+            [(_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, response)))]);
+        var agent = new NativeGrillAgent(fakeClient, new SafePathGuard(_workspaceRoot));
+
+        var result = await agent.RunTurnAsync(new GrillSessionRequest(
+            "WI-UNSOLICITED-ADR",
+            "Spec-only change",
+            "Implement a small behavior.",
+            [],
+            RoundNumber: 1,
+            MaxRounds: 1,
+            ForceFinalize: true,
+            IncludeAdr: false));
+
+        Assert.Equal(GrillTurnStatus.ReadyToDraft, result.Status);
+        Assert.Equal("# Required Spec", result.Draft!.SpecMarkdown);
+        Assert.Null(result.Draft.AdrMarkdown);
+    }
+
+    [Fact]
     public async Task RunTurnAsync_ReturnsFailed_WhenForceFinalizeStillReturnsNeedsMoreInfo()
     {
         const string json = """{ "status": "needs_more_info", "questions": ["One more question?"] }""";

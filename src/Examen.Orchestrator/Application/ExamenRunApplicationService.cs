@@ -218,7 +218,7 @@ public sealed class ExamenRunApplicationService
                 : (TimeSpan?)null;
 
             var codingAgentOptions = new NativeCodingAgentOptions(
-                maxIterationsPerRequest: parameters.MaxIterations ?? 12,
+                maxIterationsPerRequest: parameters.MaxIterations ?? NativeCodingAgentOptions.DefaultMaxIterationsPerRequest,
                 executionTimeout: agentTimeout)
             {
                 ProtectedPaths = parameters.ProtectedPolicy

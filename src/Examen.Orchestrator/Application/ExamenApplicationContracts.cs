@@ -9,7 +9,7 @@ public sealed class InitWorkItemRequest
     public required string WorkItemId { get; init; }
     public required string Title { get; init; }
     public required string SpecPath { get; init; }
-    public required string AdrPath { get; init; }
+    public string? AdrPath { get; init; }
     public IReadOnlyList<string>? RawTargets { get; init; }
     public int MaxAttempts { get; init; } = WorkItemContext.DefaultMaxAttempts;
     public string Actor { get; init; } = "human";
@@ -31,6 +31,10 @@ public sealed record AcceptWorkItemOutcome(
 public sealed record RejectWorkItemOutcome(
     WorkItemContext WorkItem,
     string? RolledBackBranch);
+
+public sealed record ReopenSpecWorkItemOutcome(
+    WorkItemContext WorkItem,
+    string? DiscardedBranch);
 
 public sealed class RunWorkItemRequest
 {

@@ -10,6 +10,7 @@ using Examen.Infrastructure.Git;
 using Examen.Infrastructure.Persistence;
 using Examen.Infrastructure.Security;
 using Examen.Infrastructure.Verification;
+using Examen.Orchestrator.Application;
 
 namespace Examen.Tests;
 
@@ -500,6 +501,117 @@ public sealed class WorktreeAndProtectedPathsTests : IDisposable
         Assert.Contains(".editorconfig", violated);
 
         await manager.RollbackRejectedAsync(second);
+    }
+
+    [Fact]
+    public async Task ReopenSpec_DiscardWithRealWorktree_RemovesBranchAndPreservesUntrackedSourceArtifacts()
+    {
+        InitializeGitDotNetRepo(_workspaceRoot);
+        const string id = "WI-REOPEN-DISCARD";
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "wi-reopen-discard.md");
+        var adrPath = Path.Combine(_workspaceRoot, "docs", "adr", "wi-reopen-discard.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(adrPath)!);
+        await File.WriteAllTextAsync(specPath, "# Source Spec\n");
+        await File.WriteAllTextAsync(adrPath, "# Source ADR\n");
+
+        var item = WorkItemContext.Create(id, "Discard real worktree");
+        item.SubmitForSpecApproval("docs/specs/wi-reopen-discard.md", "docs/adr/wi-reopen-discard.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("needs revised spec");
+
+        var manager = new GitWorktreeManager();
+        var isolation = await manager.PrepareAsync(_workspaceRoot, Path.Combine(_stateDir, "worktrees"), item);
+        item.AttachWorkspaceIsolation(isolation);
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        await store.SaveAsync(item);
+
+        var outcome = await new ExamenWorkItemApplicationService(manager).ReopenSpecAsync(
+            _stateDir,
+            id,
+            "Clarify behavior",
+            discardWorktree: true,
+            actor: "human");
+
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, outcome.WorkItem.State);
+        Assert.Equal("examen/wi-reopen-discard", outcome.DiscardedBranch);
+        Assert.Null(outcome.WorkItem.WorkspaceIsolation);
+        Assert.False(Directory.Exists(isolation.WorktreePath));
+        Assert.Equal(string.Empty, RunGit(_workspaceRoot, "branch", "--list", "examen/wi-reopen-discard").Trim());
+        Assert.Equal("# Source Spec\n", await File.ReadAllTextAsync(specPath));
+        Assert.Equal("# Source ADR\n", await File.ReadAllTextAsync(adrPath));
+    }
+
+    [Fact]
+    public async Task ReopenSpec_PreservesRealWorktree_AndReapprovalResyncsRevisedSpec()
+    {
+        InitializeGitDotNetRepo(_workspaceRoot);
+        const string id = "WI-REOPEN-PRESERVE";
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "wi-reopen-preserve.md");
+        var adrPath = Path.Combine(_workspaceRoot, "docs", "adr", "wi-reopen-preserve.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(adrPath)!);
+        await File.WriteAllTextAsync(specPath, "# Spec v1\n");
+        await File.WriteAllTextAsync(adrPath, "# ADR v1\n");
+
+        var item = WorkItemContext.Create(id, "Preserve real worktree");
+        item.SubmitForSpecApproval("docs/specs/wi-reopen-preserve.md", "docs/adr/wi-reopen-preserve.md");
+        item.ApproveSpec();
+        item.BeginVerification();
+        item.RecordVerificationFailure("needs revised spec");
+
+        var manager = new GitWorktreeManager();
+        var worktreesRoot = Path.Combine(_stateDir, "worktrees");
+        var isolation = await manager.PrepareAsync(_workspaceRoot, worktreesRoot, item);
+        item.AttachWorkspaceIsolation(isolation);
+        var store = new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items"));
+        await store.SaveAsync(item);
+
+        var outcome = await new ExamenWorkItemApplicationService(manager).ReopenSpecAsync(
+            _stateDir,
+            id,
+            "Clarify behavior",
+            discardWorktree: false,
+            actor: "human");
+
+        Assert.Null(outcome.DiscardedBranch);
+        Assert.Equal(isolation, outcome.WorkItem.WorkspaceIsolation);
+        Assert.True(Directory.Exists(isolation.WorktreePath));
+        Assert.NotEmpty(RunGit(_workspaceRoot, "branch", "--list", isolation.BranchName).Trim());
+
+        await File.WriteAllTextAsync(specPath, "# Spec v2 revised\n");
+        outcome.WorkItem.ApproveSpec();
+        var reused = await manager.PrepareAsync(_workspaceRoot, worktreesRoot, outcome.WorkItem);
+
+        Assert.Equal(isolation.WorktreePath, reused.WorktreePath);
+        Assert.Equal("# Spec v2 revised\n", await File.ReadAllTextAsync(Path.Combine(reused.WorktreePath, "docs", "specs", "wi-reopen-preserve.md")));
+        await manager.RollbackRejectedAsync(reused);
+    }
+
+    [Fact]
+    public async Task GitWorktree_SpecOnlyItem_ProtectsAndSyncsSpecPath()
+    {
+        InitializeGitDotNetRepo(_workspaceRoot);
+        const string id = "WI-SPEC-ONLY-GIT";
+        const string relativeSpecPath = "docs/specs/wi-spec-only-git.md";
+        var specPath = Path.Combine(_workspaceRoot, relativeSpecPath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        await File.WriteAllTextAsync(specPath, "# Spec-only contract\n");
+
+        var item = WorkItemContext.Create(id, "Spec-only worktree");
+        item.SubmitForSpecApproval(relativeSpecPath);
+        item.ApproveSpec();
+        Assert.Null(item.AdrPath);
+        var policy = ProtectedPathPolicy.ForWorkItem(item);
+        Assert.True(policy.IsProtected(relativeSpecPath));
+
+        var manager = new GitWorktreeManager();
+        var isolation = await manager.PrepareAsync(_workspaceRoot, Path.Combine(_stateDir, "worktrees"), item);
+
+        Assert.Equal("# Spec-only contract\n", await File.ReadAllTextAsync(Path.Combine(isolation.WorktreePath, relativeSpecPath.Replace('/', Path.DirectorySeparatorChar))));
+        Assert.Empty(await manager.FindModifiedProtectedPathsAsync(isolation.WorktreePath, policy));
+        await manager.RollbackRejectedAsync(isolation);
     }
 
     [Fact]

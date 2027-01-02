@@ -195,6 +195,85 @@ public sealed class ExamenCliGrillTests : IDisposable
     }
 
     [Fact]
+    public async Task Grill_NoAdr_WritesOnlySpecAndRejectsAdrOptionCombination()
+    {
+        var app = TestCliApp.Create();
+        var (code, output, error) = await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-NO-ADR",
+            "--title", "Spec only",
+            "--idea", "Create a tactical feature.",
+            "--no-adr",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(string.Empty, error);
+        Assert.Contains("ADR:      (none)", output);
+        Assert.True(File.Exists(Path.Combine(_workspaceRoot, "docs", "specs", "wi-no-adr.md")));
+        Assert.False(File.Exists(Path.Combine(_workspaceRoot, "docs", "adr", "wi-no-adr.md")));
+        var item = await new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items")).LoadAsync("WI-NO-ADR");
+        Assert.Null(item!.AdrPath);
+
+        var conflict = await InvokeAsync(
+            app,
+            stdinText: "/done\n",
+            "grill",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-CONFLICT",
+            "--title", "Invalid options",
+            "--idea", "Invalid option combination.",
+            "--no-adr",
+            "--adr", "docs/adr/wi-conflict.md",
+            "--stub");
+        Assert.Equal(CliExitCodes.UsageError, conflict.ExitCode);
+        Assert.Contains("[USAGE ERROR]", conflict.Stderr);
+        Assert.False(File.Exists(Path.Combine(_workspaceRoot, "docs", "specs", "wi-conflict.md")));
+    }
+
+    [Fact]
+    public async Task ReviseSpec_SpecOnlyItem_UpdatesOnlySpec()
+    {
+        var app = TestCliApp.Create();
+        var init = await InvokeAsync(
+            app,
+            null,
+            "init",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-SPEC-ONLY",
+            "--title", "Spec-only revision",
+            "--spec", "docs/specs/spec-only.md");
+        Assert.Equal(CliExitCodes.Success, init.ExitCode);
+
+        var specPath = Path.Combine(_workspaceRoot, "docs", "specs", "spec-only.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(specPath)!);
+        await File.WriteAllTextAsync(specPath, "# Original Spec\n");
+
+        var revised = await InvokeAsync(
+            app,
+            stdinText: "Focus on the documented acceptance criteria.\n",
+            "revise-spec",
+            "--workspace", _workspaceRoot,
+            "--state-dir", _stateDir,
+            "--id", "WI-REV-SPEC-ONLY",
+            "--feedback", "Clarify the required behavior.",
+            "--stub");
+
+        Assert.Equal(CliExitCodes.Success, revised.ExitCode);
+        Assert.Contains("ADR:      (none)", revised.Stdout);
+        Assert.Contains("Clarify the required behavior.", await File.ReadAllTextAsync(specPath));
+        Assert.False(File.Exists(Path.Combine(_workspaceRoot, "docs", "adr", "spec-only.md")));
+        var item = await new JsonFileWorkItemStore(Path.Combine(_stateDir, "work-items")).LoadAsync("WI-REV-SPEC-ONLY");
+        Assert.Null(item!.AdrPath);
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, item.State);
+    }
+
+    [Fact]
     public async Task Grill_MaxRoundsReached_TriggersForceFinalizeAutomaticallyOnFinalRound()
     {
         var env = new Dictionary<string, string?>

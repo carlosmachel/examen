@@ -5,6 +5,7 @@ using Examen.Core.Ports;
 using Examen.Infrastructure.Persistence;
 using Examen.Mcp;
 using Examen.Orchestrator.Application;
+using Examen.Infrastructure.Security;
 using ModelContextProtocol;
 
 namespace Examen.Tests;
@@ -235,6 +236,7 @@ public sealed class WorkItemConcurrencyTests : IDisposable
             var service = new ExamenWorkItemApplicationService(isolation);
             await Assert.ThrowsAsync<WorkItemConcurrencyException>(() => service.AcceptAsync(_stateDir, "WI-ACC", mergeBranch: true, "carlos"));
             await Assert.ThrowsAsync<WorkItemConcurrencyException>(() => service.RejectAsync(_stateDir, "WI-ACC", "no", "carlos"));
+            await Assert.ThrowsAsync<WorkItemConcurrencyException>(() => service.ReopenSpecAsync(_stateDir, "WI-ACC", "revise", false, "carlos"));
         }
 
         Assert.Empty(isolation.Calls);
@@ -297,6 +299,107 @@ public sealed class WorkItemConcurrencyTests : IDisposable
         Assert.Empty(isolation.Calls);
         Assert.True((await store.LoadAsync("WI-EARLY"))!.WorkspaceIsolation!.IsActive);
         Assert.True((await store.LoadAsync("WI-WEAK"))!.WorkspaceIsolation!.IsActive);
+    }
+
+    [Fact]
+    public async Task ReopenSpecAsync_InvalidStateOrBlankReason_FailsBeforeAnyGitOperation()
+    {
+        var awaitingSpec = CreateAwaitingSpecApproval("WI-REOPEN-INVALID");
+        awaitingSpec.AttachWorkspaceIsolation(ActiveIsolation("WI-REOPEN-INVALID"));
+        await new JsonFileWorkItemStore(WorkItemsDirectory).SaveAsync(awaitingSpec);
+        await SeedImplementingAsync("WI-REOPEN-BLANK", ActiveIsolation("WI-REOPEN-BLANK"));
+        var isolation = new RecordingIsolationManager();
+        var service = new ExamenWorkItemApplicationService(isolation);
+
+        await Assert.ThrowsAsync<InvalidStateTransitionException>(() =>
+            service.ReopenSpecAsync(_stateDir, "WI-REOPEN-INVALID", "revise", discardWorktree: true, "carlos"));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.ReopenSpecAsync(_stateDir, "WI-REOPEN-BLANK", "  ", discardWorktree: true, "carlos"));
+
+        Assert.Empty(isolation.Calls);
+        Assert.True((await new JsonFileWorkItemStore(WorkItemsDirectory).LoadAsync("WI-REOPEN-INVALID"))!.WorkspaceIsolation!.IsActive);
+        Assert.True((await new JsonFileWorkItemStore(WorkItemsDirectory).LoadAsync("WI-REOPEN-BLANK"))!.WorkspaceIsolation!.IsActive);
+    }
+
+    [Fact]
+    public async Task ReopenSpecAsync_PreservesActiveWorktreeByDefault_AndPersistsRevisedHITLState()
+    {
+        await SeedImplementingAsync("WI-REOPEN-PRESERVE", ActiveIsolation("WI-REOPEN-PRESERVE"));
+        var service = new ExamenWorkItemApplicationService(new RecordingIsolationManager());
+
+        var outcome = await service.ReopenSpecAsync(
+            _stateDir,
+            "WI-REOPEN-PRESERVE",
+            "Clarify revised requirements",
+            discardWorktree: false,
+            "carlos");
+
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, outcome.WorkItem.State);
+        Assert.Null(outcome.DiscardedBranch);
+        Assert.True(outcome.WorkItem.WorkspaceIsolation!.IsActive);
+        Assert.False(outcome.WorkItem.IsSpecApproved);
+        Assert.Equal("Clarify revised requirements", outcome.WorkItem.LastFailureReason);
+        var persisted = await new JsonFileWorkItemStore(WorkItemsDirectory).LoadAsync("WI-REOPEN-PRESERVE");
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, persisted!.State);
+        Assert.True(persisted.WorkspaceIsolation!.IsActive);
+    }
+
+    [Fact]
+    public async Task ReopenSpecAsync_DiscardRollsBackWithoutSourceCleanup_AndPersistsAfterCancellation()
+    {
+        await SeedImplementingAsync("WI-REOPEN-DISCARD", ActiveIsolation("WI-REOPEN-DISCARD"));
+        using var cancellation = new CancellationTokenSource();
+        var isolation = new RecordingIsolationManager { OnRollback = cancellation.Cancel };
+        var service = new ExamenWorkItemApplicationService(isolation);
+
+        var outcome = await service.ReopenSpecAsync(
+            _stateDir,
+            "WI-REOPEN-DISCARD",
+            "Start with a clean worktree",
+            discardWorktree: true,
+            "carlos",
+            cancellation.Token);
+
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, outcome.WorkItem.State);
+        Assert.Equal("examen/WI-REOPEN-DISCARD", outcome.DiscardedBranch);
+        Assert.Null(outcome.WorkItem.WorkspaceIsolation);
+        Assert.Equal(["rollback"], isolation.Calls);
+        Assert.Null(isolation.LastRollbackCleanupSourcePaths);
+        Assert.True(File.Exists(Path.Combine(_workspaceRoot, "docs", "spec.md")));
+        Assert.True(File.Exists(Path.Combine(_workspaceRoot, "docs", "adr.md")));
+
+        var persisted = await new JsonFileWorkItemStore(WorkItemsDirectory).LoadAsync("WI-REOPEN-DISCARD");
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, persisted!.State);
+        Assert.Null(persisted.WorkspaceIsolation);
+    }
+
+    [Fact]
+    public async Task RejectAsync_FromAutonomousState_PerformsFullSourceArtifactRollback()
+    {
+        await SeedImplementingAsync("WI-REJECT-AUTO", ActiveIsolation("WI-REJECT-AUTO"));
+        var isolation = new RecordingIsolationManager();
+
+        var outcome = await new ExamenWorkItemApplicationService(isolation)
+            .RejectAsync(_stateDir, "WI-REJECT-AUTO", "Stop this implementation", "carlos");
+
+        Assert.Equal(WorkItemState.Rejected, outcome.WorkItem.State);
+        Assert.Equal("examen/WI-REJECT-AUTO", outcome.RolledBackBranch);
+        Assert.Equal(["rollback"], isolation.Calls);
+        Assert.Equal(["docs/spec.md", "docs/adr.md"], isolation.LastRollbackCleanupSourcePaths);
+    }
+
+    [Fact]
+    public async Task InitAsync_AllowsOmittedAdr_AndStillConfinesProvidedAdrPath()
+    {
+        var service = new ExamenWorkItemApplicationService(new RecordingIsolationManager());
+        var request = InitRequest("WI-INIT-SPEC-ONLY", "Spec only", adrPath: null);
+        var outcome = await service.InitAsync(request);
+
+        Assert.Null(outcome.WorkItem.AdrPath);
+        Assert.Equal(WorkItemState.AwaitingSpecApproval, outcome.WorkItem.State);
+
+        var invalid = InitRequest("WI-INIT-ADR-TRAVERSAL", "Traversal", adrPath: "../outside.md");
+        await Assert.ThrowsAsync<PathTraversalException>(() => service.InitAsync(invalid));
     }
 
     // Step 1 checkpoint: once the worktree is finalized, that fact is on disk even if the merge is then cancelled.
@@ -457,14 +560,14 @@ public sealed class WorkItemConcurrencyTests : IDisposable
         }
     }
 
-    private InitWorkItemRequest InitRequest(string id, string title) => new()
+    private InitWorkItemRequest InitRequest(string id, string title, string? adrPath = "docs/adr.md") => new()
     {
         WorkspacePath = _workspaceRoot,
         StateDir = _stateDir,
         WorkItemId = id,
         Title = title,
         SpecPath = "docs/spec.md",
-        AdrPath = "docs/adr.md"
+        AdrPath = adrPath
     };
 
     private async Task SeedImplementingAsync(string id, WorkspaceIsolationInfo? isolation = null)
@@ -518,6 +621,7 @@ internal sealed class RecordingIsolationManager : IWorkspaceIsolationManager
     public Action<CancellationToken>? OnMerge { get; set; }
 
     public Action? OnRollback { get; set; }
+    public IReadOnlyList<string>? LastRollbackCleanupSourcePaths { get; private set; }
 
     public Task<WorkspaceIsolationInfo> PrepareAsync(string sourceWorkspaceRoot, string worktreesRoot, WorkItemContext context, CancellationToken cancellationToken = default)
     {
@@ -548,6 +652,7 @@ internal sealed class RecordingIsolationManager : IWorkspaceIsolationManager
     public Task RollbackRejectedAsync(WorkspaceIsolationInfo isolation, IReadOnlyList<string>? cleanupUntrackedSourcePaths = null, CancellationToken cancellationToken = default)
     {
         _calls.Add("rollback");
+        LastRollbackCleanupSourcePaths = cleanupUntrackedSourcePaths;
         OnRollback?.Invoke();
         return Task.CompletedTask;
     }
