@@ -3,6 +3,7 @@ using System.Text.Json;
 using Examen.Cli;
 using Examen.Infrastructure.Git;
 using Examen.Infrastructure.Security;
+using Examen.Mcp.Resources;
 using Examen.Orchestrator.Application;
 
 namespace Examen.Tests;
@@ -66,10 +67,14 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
         Assert.True(File.Exists(Path.Combine(workspace, ".agents/plugins/examen/plugin.json")));
         Assert.True(File.Exists(Path.Combine(workspace, ".agents/plugins/examen/rules/AGENTS.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".agents/plugins/examen/skills/examen-cli/SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(workspace, ".agents/plugins/examen/skills/examen-grill/SKILL.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".claude/skills/examen-cli/SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(workspace, ".claude/skills/examen-grill/SKILL.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".opencode/skills/examen-cli/SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(workspace, ".opencode/skills/examen-grill/SKILL.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".github/copilot-instructions.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".github/skills/examen-cli/SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(workspace, ".github/skills/examen-grill/SKILL.md")));
         Assert.True(File.Exists(Path.Combine(workspace, ".agents/plugins/examen/mcp_config.json")));
         Assert.True(File.Exists(Path.Combine(workspace, ".mcp.json")));
         Assert.True(File.Exists(Path.Combine(workspace, ".opencode/opencode.json")));
@@ -142,9 +147,13 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
         string[] skillPaths =
         [
             ".agents/plugins/examen/skills/examen-cli/SKILL.md",
+            ".agents/plugins/examen/skills/examen-grill/SKILL.md",
             ".claude/skills/examen-cli/SKILL.md",
+            ".claude/skills/examen-grill/SKILL.md",
             ".opencode/skills/examen-cli/SKILL.md",
-            ".github/skills/examen-cli/SKILL.md"
+            ".opencode/skills/examen-grill/SKILL.md",
+            ".github/skills/examen-cli/SKILL.md",
+            ".github/skills/examen-grill/SKILL.md"
         ];
         string[] commands = ["approve-spec", "accept", "request-changes", "resume", "reopen-spec", "reject"];
         foreach (var skillPath in skillPaths)
@@ -160,7 +169,51 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
 
             Assert.Contains("behavioral convention, not a technical authorization check", content, StringComparison.Ordinal);
             Assert.Contains("not proof of human identity or approval", content, StringComparison.Ordinal);
+            Assert.DoesNotContain(workspace, content, StringComparison.Ordinal);
+            Assert.DoesNotContain(_tempRoot, content, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task Setup_GrillSkillsShareCanonicalMcpTemplateAndDiscoveryProtocol()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, "grill-skills")).FullName;
+        var service = new ProjectSetupService(_ => null, defaultStateBaseOverride: Path.Combine(_tempRoot, "state-home"));
+        await service.SetupAsync(new ProjectSetupRequest { WorkspacePath = workspace, AgentTargets = ["all"] });
+
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var canonical = await File.ReadAllTextAsync(Path.Combine(
+            repoRoot, "src", "Examen.Orchestrator", "Application", "Guides", "grill-spec-template.md"));
+        Assert.Equal(canonical, ExamenGuideTemplates.ReadGrillSpecTemplate());
+        Assert.Equal(canonical, ExamenMcpResources.GetGrillSpecTemplate());
+        Assert.DoesNotContain("examen_init` and stop", canonical, StringComparison.Ordinal);
+        Assert.Contains("`examen_init` or CLI `examen init`", canonical, StringComparison.Ordinal);
+
+        string[] roots = [".agents/plugins/examen", ".claude", ".opencode", ".github"];
+        foreach (var root in roots)
+        {
+            var grill = await File.ReadAllTextAsync(Path.Combine(workspace, root, "skills/examen-grill/SKILL.md"));
+            var cli = await File.ReadAllTextAsync(Path.Combine(workspace, root, "skills/examen-cli/SKILL.md"));
+            Assert.Contains(canonical, grill, StringComparison.Ordinal);
+            Assert.Contains("inspect the target repository read-only", grill, StringComparison.Ordinal);
+            Assert.Contains("one short, atomic question per turn", grill, StringComparison.Ordinal);
+            Assert.Contains("examen init --id <id> --title \"<title>\" --spec <rel> [--adr <rel>]", grill, StringComparison.Ordinal);
+            Assert.Contains("including after `reopen-spec`", grill, StringComparison.Ordinal);
+            Assert.Contains("revise its workspace Spec and optional ADR directly", grill, StringComparison.Ordinal);
+            Assert.Contains("Stop at HITL Checkpoint 1", grill, StringComparison.Ordinal);
+            Assert.Contains("`examen-grill` skill", cli, StringComparison.Ordinal);
+            Assert.Contains("standalone terminal commands for direct human use", cli, StringComparison.Ordinal);
+        }
+
+        using var plugin = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(workspace, ".agents/plugins/examen/plugin.json")));
+        var skills = plugin.RootElement.GetProperty("skills").EnumerateArray().Select(static item => item.GetString()!).ToArray();
+        Assert.Equal(["skills/examen-cli", "skills/examen-grill"], skills);
+        var instructions = await File.ReadAllTextAsync(Path.Combine(workspace, ".github/copilot-instructions.md"));
+        Assert.Contains(".github/skills/examen-cli/SKILL.md", instructions, StringComparison.Ordinal);
+        Assert.Contains(".github/skills/examen-grill/SKILL.md", instructions, StringComparison.Ordinal);
+        var rules = await File.ReadAllTextAsync(Path.Combine(workspace, ".agents/plugins/examen/rules/AGENTS.md"));
+        Assert.Contains("`examen-cli`", rules, StringComparison.Ordinal);
+        Assert.Contains("`examen-grill`", rules, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -363,18 +416,19 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
     }
 
     [Theory]
-    [InlineData("agy", ".agents/plugins/examen/plugin.json")]
-    [InlineData("claude", ".claude/skills/examen-cli/SKILL.md")]
-    [InlineData("opencode", ".opencode/skills/examen-cli/SKILL.md")]
-    [InlineData("github-copilot", ".github/copilot-instructions.md")]
-    public async Task Setup_IndividualProfileGeneratesOnlyItsOwnedAssets(string target, string expectedAsset)
+    [InlineData("agy", ".agents/plugins/examen")]
+    [InlineData("claude", ".claude")]
+    [InlineData("opencode", ".opencode")]
+    [InlineData("github-copilot", ".github")]
+    public async Task Setup_IndividualProfileGeneratesOnlyItsOwnedAssets(string target, string root)
     {
         var workspace = Directory.CreateDirectory(Path.Combine(_tempRoot, $"profile-{target}")).FullName;
         var service = new ProjectSetupService(_ => null, defaultStateBaseOverride: Path.Combine(_tempRoot, "state-home"));
 
         await service.SetupAsync(new ProjectSetupRequest { WorkspacePath = workspace, AgentTargets = [target] });
 
-        Assert.True(File.Exists(Path.Combine(workspace, expectedAsset)));
+        Assert.True(File.Exists(Path.Combine(workspace, root, "skills/examen-cli/SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(workspace, root, "skills/examen-grill/SKILL.md")));
         Assert.False(File.Exists(Path.Combine(workspace, ".mcp.json")));
         Assert.False(File.Exists(Path.Combine(workspace, "opencode.json")));
         Assert.False(File.Exists(Path.Combine(workspace, ".opencode/opencode.json")));
@@ -576,6 +630,7 @@ public sealed class ExamenSetupAndJsonCliTests : IDisposable
         Assert.Contains("--agent is repeatable; defaults to all built-in profiles", stdout, StringComparison.Ordinal);
         Assert.Contains("--workspace > EXAMEN_WORKSPACE > upward .git walk", stdout, StringComparison.Ordinal);
         Assert.Contains("--state-dir > EXAMEN_STATE_DIR >", stdout, StringComparison.Ordinal);
+        Assert.Equal(2, stdout.Split("Standalone terminal mode for direct human use without a host agent.", StringSplitOptions.None).Length - 1);
     }
 
     [Fact]
