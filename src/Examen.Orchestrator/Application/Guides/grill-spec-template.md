@@ -51,4 +51,6 @@ Key structural decisions, boundaries, and contracts.
 - All ambiguous requirements were resolved with short, single-question turns.
 - The Spec path stays strictly inside the target workspace (relative path); when an ADR is included, its path does too.
 - Keep generated ADRs durable: document architectural decisions, contracts, boundaries, and trade-offs, not brittle source line numbers or private implementation details.
-- After writing the Spec and optional ADR, call `examen_init` and stop at HITL Checkpoint 1. Ask for human confirmation before any human-decision action, including CLI `reopen-spec` and MCP `examen_reopen_spec`.
+- For a new work item, after writing the Spec and optional ADR, call MCP `examen_init` or CLI `examen init` and stop at HITL Checkpoint 1.
+- For an item already in `AwaitingSpecApproval`, including after `reopen-spec`, revise its workspace Spec and optional ADR directly and re-present them for approval; do not register it again.
+- Ask for human confirmation before any human-decision action, including CLI `reopen-spec` and MCP `examen_reopen_spec`.

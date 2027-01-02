@@ -13,7 +13,9 @@ internal static class CliHelpWriter
         stdout.WriteLine("  setup           [--workspace <dir>] [--agent agy|claude|opencode|github-copilot|all]... [--stack dotnet|python|go|rust|node] [--with-mcp] [--force] [--json]");
         stdout.WriteLine("                  --agent is repeatable; defaults to all built-in profiles. Use '--agent all' alone.");
         stdout.WriteLine("  grill           [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --idea <text> [--spec <rel>] [--adr <rel> | --no-adr] [--target <stack:relDir[:label]>]... [--max-rounds <n>] [--max-attempts <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--force] [--stub]");
+        stdout.WriteLine("                  Standalone terminal mode for direct human use without a host agent.");
         stdout.WriteLine("  revise-spec     [--workspace <dir>] [--state-dir <dir>] --id <id> --feedback <msg> [--max-rounds <n>] [--actor <name>] [--max-iterations <n>] [--timeout-seconds <n>] [--stub]");
+        stdout.WriteLine("                  Standalone terminal mode for direct human use without a host agent.");
         stdout.WriteLine("  init            [--workspace <dir>] [--state-dir <dir>] --id <id> --title <title> --spec <rel> [--adr <rel>] [--target <stack:relDir[:label]>]... [--max-attempts <n>] [--actor <name>]");
         stdout.WriteLine("  approve-spec    [--workspace <dir>] [--state-dir <dir>] --id <id> [--actor <name>]");
         stdout.WriteLine("  run             [--workspace <dir>] [--state-dir <dir>] --id <id> [--stub] [--skip-review] [--no-worktree] [--protect-path <pattern>]... [--allow-protected-paths] [--max-iterations <n>] [--timeout-seconds <n>] [--verify-timeout-seconds <n>]");
